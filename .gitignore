@@ -1,0 +1,60 @@
+# OS
+.DS_Store
+._*
+Thumbs.db
+Desktop.ini
+
+# Editors & IDEs
+.vscode/*
+!.vscode/extensions.json
+.idea/
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+*~
+
+# Environment & Secrets
+.env
+.env.*
+!.env.example
+
+# Logs & Temporary Files
+logs/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+tmp/
+temp/
+*.pid
+*.seed
+*.pid.lock
+
+# Go (Backend)
+bin/
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+coverage.out
+coverage.html
+go.work
+go.work.sum
+
+# Node / Frontend
+node_modules/
+dist/
+dist-ssr/
+build/
+coverage/
+*.local
+*.tsbuildinfo
+.vite/
+.eslintcache
