@@ -58,3 +58,5 @@ coverage/
 *.tsbuildinfo
 .vite/
 .eslintcache
+/.commandcode/
+/changes/
