@@ -1,12 +1,13 @@
 import {
   Outlet,
-  createRootRoute,
+  createRootRouteWithContext,
   createRoute,
   createRouter,
   redirect,
 } from '@tanstack/react-router'
 import type { RouterHistory } from '@tanstack/react-router'
 import { AppShell } from './components/layout/AppShell'
+import { hasActiveSession } from './lib/auth'
 import { InboxPage } from './pages/InboxPage'
 import { IssueDetailPage } from './pages/IssueDetailPage'
 import { IssuesPage } from './pages/IssuesPage'
@@ -15,7 +16,11 @@ import { ReposPage } from './pages/ReposPage'
 import { RunsPage } from './pages/RunsPage'
 import { SettingsPage } from './pages/SettingsPage'
 
-const rootRoute = createRootRoute({
+interface RouterContext {
+  authCheck: () => Promise<boolean>
+}
+
+const rootRoute = createRootRouteWithContext<RouterContext>()({
   component: () => <Outlet />,
 })
 
@@ -36,6 +41,14 @@ const loginRoute = createRoute({
 const appLayoutRoute = createRoute({
   getParentRoute: () => rootRoute,
   id: '_app',
+  beforeLoad: async ({ context }) => {
+    if (!(await context.authCheck())) {
+      throw redirect({
+        to: '/login',
+        search: { auth: 'required' },
+      })
+    }
+  },
   component: AppShell,
 })
 
@@ -88,11 +101,17 @@ const routeTree = rootRoute.addChildren([
   ]),
 ])
 
-export function createAppRouter(history?: RouterHistory) {
+export function createAppRouter(
+  history?: RouterHistory,
+  options: { authCheck?: RouterContext['authCheck'] } = {},
+) {
   return createRouter({
     routeTree,
     history,
     defaultPreload: 'intent',
+    context: {
+      authCheck: options.authCheck ?? hasActiveSession,
+    },
   })
 }
 

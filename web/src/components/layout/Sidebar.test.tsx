@@ -10,7 +10,7 @@ function renderAtPath(initialPath: string) {
   const history = createMemoryHistory({
     initialEntries: [initialPath],
   })
-  const testRouter = createAppRouter(history)
+  const testRouter = createAppRouter(history, { authCheck: async () => true })
   return render(<App router={testRouter} />)
 }
 

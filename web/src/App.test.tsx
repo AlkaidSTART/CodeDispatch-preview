@@ -1,16 +1,19 @@
 import { createMemoryHistory } from '@tanstack/react-router'
-import { render, screen, within } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { App } from './App'
 import { createAppRouter } from './router'
 import { useUiStore } from './stores/uiStore'
 
-function renderAtPath(initialPath: string) {
+function renderAtPath(
+  initialPath: string,
+  authCheck: () => Promise<boolean> = async () => true,
+) {
   const history = createMemoryHistory({
     initialEntries: [initialPath],
   })
-  const testRouter = createAppRouter(history)
+  const testRouter = createAppRouter(history, { authCheck })
   return render(<App router={testRouter} />)
 }
 
@@ -136,7 +139,8 @@ test('toggles sidebar collapsed state via Zustand store', async () => {
 })
 
 test('renders standalone local login route without the sidebar', async () => {
-  renderAtPath('/login')
+  const authCheck = vi.fn<() => Promise<boolean>>().mockResolvedValue(false)
+  renderAtPath('/login', authCheck)
 
   expect(
     await screen.findByRole('heading', { name: '登录 CodeDispatch' }),
@@ -150,6 +154,27 @@ test('renders standalone local login route without the sidebar', async () => {
   expect(
     screen.queryByRole('navigation', { name: '主导航' }),
   ).not.toBeInTheDocument()
+  expect(authCheck).not.toHaveBeenCalled()
+})
+
+test('redirects unauthenticated protected routes to the login page', async () => {
+  const history = createMemoryHistory({ initialEntries: ['/settings'] })
+  const testRouter = createAppRouter(history, { authCheck: async () => false })
+  render(<App router={testRouter} />)
+
+  expect(
+    await screen.findByRole('heading', { name: '登录 CodeDispatch' }),
+  ).toBeInTheDocument()
+  expect(
+    screen.queryByRole('navigation', { name: '主导航' }),
+  ).not.toBeInTheDocument()
+  expect(
+    screen.queryByRole('heading', { name: '系统设置' }),
+  ).not.toBeInTheDocument()
+  await waitFor(() => {
+    expect(testRouter.state.location.pathname).toBe('/login')
+    expect(testRouter.state.location.search).toEqual({ auth: 'required' })
+  })
 })
 
 test('switches to the first-use account form', async () => {

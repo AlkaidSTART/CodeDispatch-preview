@@ -249,7 +249,7 @@ function SidebarContent({
         {/* Footer status & account entry */}
         <div className="shrink-0 border-t border-neutral-200/70 p-3">
           <Link
-            to="/login"
+            to="/settings"
             onClick={onNavigate}
             title={collapsed ? '账号与平台连接' : undefined}
             className={`group flex items-center rounded-lg text-[12.5px] text-neutral-500 transition-all duration-150 ease-out hover:bg-neutral-200/65 hover:text-neutral-900 hover:ring-1 hover:ring-neutral-300/55 active:scale-[0.985] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-400/70 ${

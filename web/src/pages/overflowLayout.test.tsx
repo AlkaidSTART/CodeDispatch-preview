@@ -7,7 +7,9 @@ import { createAppRouter } from '../router'
 
 function renderAtPath(initialPath: string) {
   const history = createMemoryHistory({ initialEntries: [initialPath] })
-  return render(<App router={createAppRouter(history)} />)
+  return render(
+    <App router={createAppRouter(history, { authCheck: async () => true })} />,
+  )
 }
 
 const providers = [
