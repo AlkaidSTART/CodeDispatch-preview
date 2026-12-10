@@ -2,28 +2,57 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"codedispatch-preview/internal/config"
+	"codedispatch-preview/internal/repository"
 	"codedispatch-preview/internal/router"
+	"codedispatch-preview/internal/service"
+
+	_ "github.com/jackc/pgx/v5/stdlib"
 )
 
 func main() {
 	cfg := config.Load()
 	logger := newLogger(cfg.Server.Mode)
+	db, err := sql.Open("pgx", cfg.Database.DSN)
+	if err != nil {
+		logger.Error("open database", "error", err)
+		os.Exit(1)
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(20)
+	db.SetMaxIdleConns(5)
+	db.SetConnMaxLifetime(30 * time.Minute)
+	startupCtx, startupCancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer startupCancel()
+	if err := db.PingContext(startupCtx); err != nil {
+		logger.Error("connect database", "error", err)
+		os.Exit(1)
+	}
+	if err := repository.Migrate(startupCtx, db); err != nil {
+		logger.Error("migrate database", "error", err)
+		os.Exit(1)
+	}
+	store := repository.NewPostgres(db)
+	gitlab := service.NewGitLabClient(cfg.GitLab.BaseURL, cfg.GitLab.AdminToken)
+	app := service.New(store, gitlab, cfg)
 
-	engine := router.New(cfg, logger)
+	engine := router.New(cfg, logger, app)
 
 	srv := &http.Server{
-		Addr:         ":" + cfg.Server.Port,
-		Handler:      engine,
-		ReadTimeout:  cfg.Server.ReadTimeout,
-		WriteTimeout: cfg.Server.WriteTimeout,
+		Addr:              ":" + cfg.Server.Port,
+		Handler:           engine,
+		ReadTimeout:       cfg.Server.ReadTimeout,
+		WriteTimeout:      cfg.Server.WriteTimeout,
+		ReadHeaderTimeout: cfg.Server.ReadTimeout,
 	}
 
 	go func() {

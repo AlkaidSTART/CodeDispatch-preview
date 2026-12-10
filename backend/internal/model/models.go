@@ -3,18 +3,18 @@ package model
 import "time"
 
 type Repository struct {
-	ID             string    `json:"id"`
-	Kind           string    `json:"kind"`
-	ProjectPath    string    `json:"project_path"`
-	Name           string    `json:"name"`
-	WebURL         string    `json:"web_url"`
-	CloneURL       string    `json:"clone_url"`
-	DefaultBranch  string    `json:"default_branch"`
-	Description    string    `json:"description"`
-	TechStack      []string  `json:"tech_stack"`
-	AgentImage     string    `json:"agent_image"`
-	GitLabProjectID int64    `json:"gitlab_project_id"`
-	CreatedAt      time.Time `json:"created_at"`
+	ID              string    `json:"id"`
+	Kind            string    `json:"kind"`
+	ProjectPath     string    `json:"project_path"`
+	Name            string    `json:"name"`
+	WebURL          string    `json:"web_url"`
+	CloneURL        string    `json:"clone_url"`
+	DefaultBranch   string    `json:"default_branch"`
+	Description     string    `json:"description"`
+	TechStack       []string  `json:"tech_stack"`
+	AgentImage      string    `json:"agent_image"`
+	GitLabProjectID int64     `json:"gitlab_project_id"`
+	CreatedAt       time.Time `json:"created_at"`
 }
 
 type IssuePlan struct {
@@ -78,8 +78,8 @@ type GitLabSettings struct {
 }
 
 type LLMSettings struct {
-	Configured  bool   `json:"configured"`
-	BaseURL     string `json:"base_url,omitempty"`
+	Configured   bool   `json:"configured"`
+	BaseURL      string `json:"base_url,omitempty"`
 	DefaultModel string `json:"default_model,omitempty"`
 }
 

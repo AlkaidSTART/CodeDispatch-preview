@@ -1,6 +1,7 @@
 package router_test
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -10,7 +11,9 @@ import (
 
 	"codedispatch-preview/internal/config"
 	"codedispatch-preview/internal/middleware"
+	"codedispatch-preview/internal/model"
 	"codedispatch-preview/internal/router"
+	"codedispatch-preview/internal/service"
 	"codedispatch-preview/pkg/response"
 )
 
@@ -22,7 +25,31 @@ func newTestRouter() http.Handler {
 		},
 	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	return router.New(cfg, logger)
+	return router.New(cfg, logger, service.New(testStore{}, nil, cfg))
+}
+
+type testStore struct{}
+
+func (testStore) ListRepositories(context.Context) ([]model.Repository, error) {
+	return []model.Repository{}, nil
+}
+func (testStore) CreateRepository(context.Context, model.Repository) (model.Repository, error) {
+	return model.Repository{}, nil
+}
+func (testStore) ListIssuePlans(context.Context, string, int, int) ([]model.IssuePlan, error) {
+	return []model.IssuePlan{}, nil
+}
+func (testStore) GetIssuePlan(context.Context, string) (model.IssuePlan, error) {
+	return model.IssuePlan{}, service.ErrNotFound
+}
+func (testStore) ImportIssue(context.Context, model.IssuePlan) (model.IssuePlan, bool, error) {
+	return model.IssuePlan{}, false, nil
+}
+func (testStore) InboxSummary(context.Context) (model.InboxSummary, error) {
+	return model.InboxSummary{}, nil
+}
+func (testStore) RunsSummary(context.Context, int) (model.RunsSummary, error) {
+	return model.RunsSummary{ActiveRuns: []model.ActiveRun{}}, nil
 }
 
 func TestHealthz(t *testing.T) {
