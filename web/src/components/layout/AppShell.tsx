@@ -1,0 +1,36 @@
+import { Outlet } from '@tanstack/react-router'
+import { ListIcon } from '@phosphor-icons/react'
+import { useUiStore } from '../../stores/uiStore'
+import { Sidebar } from './Sidebar'
+
+export function AppShell() {
+  const setMobileSidebarOpen = useUiStore((state) => state.setMobileSidebarOpen)
+
+  return (
+    <div className="flex h-screen w-full overflow-hidden bg-white text-neutral-900">
+      <Sidebar />
+
+      <div className="flex min-w-0 flex-1 flex-col overflow-hidden bg-white">
+        {/* Mobile top bar */}
+        <div className="flex h-14 shrink-0 items-center justify-between border-b border-neutral-200/80 bg-[#FAFAFA] px-4 md:hidden">
+          <button
+            type="button"
+            onClick={() => setMobileSidebarOpen(true)}
+            aria-label="打开导航菜单"
+            className="flex h-8 w-8 items-center justify-center rounded-lg text-neutral-600 transition-colors hover:bg-neutral-200/60 hover:text-neutral-950"
+          >
+            <ListIcon size={18} weight="regular" />
+          </button>
+          <span className="text-[13.5px] font-semibold tracking-tight text-neutral-950">
+            CodeDispatch
+          </span>
+          <span className="w-8" />
+        </div>
+
+        <main className="flex-1 overflow-y-auto bg-white">
+          <Outlet />
+        </main>
+      </div>
+    </div>
+  )
+}

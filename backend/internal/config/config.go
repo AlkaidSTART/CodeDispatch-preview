@@ -16,6 +16,13 @@ type Config struct {
 	Redis    RedisConfig
 	GitLab   GitLabConfig
 	LLM      LLMConfig
+	Policy   PolicyConfig
+}
+
+type PolicyConfig struct {
+	MaxConcurrentRuns int
+	RunTimeoutSeconds int
+	AutoRetryCount    int
 }
 
 type ServerConfig struct {
@@ -81,6 +88,11 @@ func Load() *Config {
 			BaseURL:      getEnv("LLM_BASE_URL", ""),
 			APIKey:       getEnv("LLM_API_KEY", ""),
 			DefaultModel: getEnv("LLM_DEFAULT_MODEL", ""),
+		},
+		Policy: PolicyConfig{
+			MaxConcurrentRuns: getInt("RUN_MAX_CONCURRENT", 2),
+			RunTimeoutSeconds: getInt("RUN_TIMEOUT_SECONDS", 900),
+			AutoRetryCount:    getInt("RUN_AUTO_RETRY_COUNT", 2),
 		},
 	}
 }
