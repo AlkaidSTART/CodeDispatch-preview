@@ -15,6 +15,9 @@ type Config struct {
 	Database DatabaseConfig
 	Redis    RedisConfig
 	GitLab   GitLabConfig
+	GitHub   OAuthProviderConfig
+	Gitee    OAuthProviderConfig
+	Auth     AuthConfig
 	LLM      LLMConfig
 	Policy   PolicyConfig
 }
@@ -45,10 +48,26 @@ type RedisConfig struct {
 }
 
 type GitLabConfig struct {
-	BaseURL       string
-	WebhookSecret string
-	AdminToken    string
-	AgentToken    string
+	BaseURL           string
+	WebhookSecret     string
+	AdminToken        string
+	AgentToken        string
+	OAuthClientID     string
+	OAuthClientSecret string
+}
+
+type OAuthProviderConfig struct {
+	ClientID     string
+	ClientSecret string
+	BaseURL      string
+}
+
+type AuthConfig struct {
+	EncryptionKey               string
+	CookieSecure                bool
+	FrontendURL                 string
+	BackendURL                  string
+	LegacyDataOwnerGitLabUserID string
 }
 
 type LLMConfig struct {
@@ -71,7 +90,7 @@ func Load() *Config {
 			CORSAllowOrigins: getSlice("CORS_ALLOW_ORIGINS", []string{"http://localhost:5173"}),
 		},
 		Database: DatabaseConfig{
-			DSN: getEnv("DATABASE_DSN", "postgres://postgres:postgres@localhost:5432/codedispatch?sslmode=disable"),
+			DSN: getEnvOrEmpty("DATABASE_DSN"),
 		},
 		Redis: RedisConfig{
 			Addr:     getEnv("REDIS_ADDR", "localhost:6379"),
@@ -79,10 +98,27 @@ func Load() *Config {
 			DB:       getInt("REDIS_DB", 0),
 		},
 		GitLab: GitLabConfig{
-			BaseURL:       getEnv("GITLAB_BASE_URL", ""),
-			WebhookSecret: getEnv("GITLAB_WEBHOOK_SECRET", ""),
-			AdminToken:    getEnv("GITLAB_ADMIN_TOKEN", ""),
-			AgentToken:    getEnv("GITLAB_AGENT_TOKEN", ""),
+			BaseURL:           getEnv("GITLAB_BASE_URL", ""),
+			WebhookSecret:     getEnv("GITLAB_WEBHOOK_SECRET", ""),
+			AdminToken:        getEnv("GITLAB_ADMIN_TOKEN", ""),
+			AgentToken:        getEnv("GITLAB_AGENT_TOKEN", ""),
+			OAuthClientID:     getEnv("GITLAB_OAUTH_CLIENT_ID", ""),
+			OAuthClientSecret: getEnv("GITLAB_OAUTH_CLIENT_SECRET", ""),
+		},
+		GitHub: OAuthProviderConfig{
+			ClientID: getEnv("GITHUB_CLIENT_ID", ""), ClientSecret: getEnv("GITHUB_CLIENT_SECRET", ""),
+			BaseURL: "https://api.github.com",
+		},
+		Gitee: OAuthProviderConfig{
+			ClientID: getEnv("GITEE_CLIENT_ID", ""), ClientSecret: getEnv("GITEE_CLIENT_SECRET", ""),
+			BaseURL: "https://gitee.com/api/v5",
+		},
+		Auth: AuthConfig{
+			EncryptionKey:               getEnv("TOKEN_ENCRYPTION_KEY", ""),
+			CookieSecure:                strings.EqualFold(getEnv("COOKIE_SECURE", "false"), "true"),
+			FrontendURL:                 getEnv("FRONTEND_URL", "http://localhost:5173"),
+			BackendURL:                  getEnv("BACKEND_PUBLIC_URL", "http://localhost:8080"),
+			LegacyDataOwnerGitLabUserID: getEnv("LEGACY_DATA_OWNER_GITLAB_USER_ID", ""),
 		},
 		LLM: LLMConfig{
 			BaseURL:      getEnv("LLM_BASE_URL", ""),
@@ -95,6 +131,10 @@ func Load() *Config {
 			AutoRetryCount:    getInt("RUN_AUTO_RETRY_COUNT", 2),
 		},
 	}
+}
+
+func getEnvOrEmpty(key string) string {
+	return strings.TrimSpace(os.Getenv(key))
 }
 
 func getEnv(key, fallback string) string {

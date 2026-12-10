@@ -59,4 +59,6 @@ coverage/
 .vite/
 .eslintcache
 /.commandcode/
-/changes/
+/changes/*
+!/changes/2026-12-10-multi-platform-integration-mvp/
+!/changes/2026-12-10-multi-platform-integration-mvp/plan.md

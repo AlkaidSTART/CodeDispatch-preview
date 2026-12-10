@@ -1,0 +1,83 @@
+# API v1
+
+All endpoints return the standard envelope:
+
+```json
+{"code":0,"message":"ok","data":{},"request_id":"..."}
+```
+
+The API stores user-owned repositories, Issue plans, and workflow layout in PostgreSQL. SQL migrations run at service startup. Except OAuth start/callback, liveness, and sign-out endpoints, API calls require the `codedispatch_session` cookie issued by GitLab OAuth login. The UI calls the API with credentials enabled.
+
+## Authentication and platform connections
+
+- `GET /api/v1/auth/{gitlab|github|gitee}/start` starts OAuth. GitLab establishes the workbench identity; GitHub and Gitee are linked to that signed-in user.
+- `GET /api/v1/auth/{gitlab|github|gitee}/callback` handles OAuth callbacks.
+- `GET /api/v1/auth/me` returns the signed-in user and linked provider identities.
+- `DELETE /api/v1/auth/{github|gitee}` disconnects a linked provider.
+- `POST /api/v1/auth/logout` signs out.
+
+OAuth client credentials and the 32-byte `TOKEN_ENCRYPTION_KEY` are server environment settings. Generate the key from 32 random bytes, base64 encode it, and keep it stable across restarts. Linked provider tokens are AES-GCM encrypted before persistence and are never returned by the API. OAuth state is short-lived, single-use, and also tied to an HttpOnly browser cookie. GitHub/Gitee callbacks must retain the same GitLab session that initiated account linking.
+
+Before upgrading a database that already contains GitLab repositories or Issue plans, set `LEGACY_DATA_OWNER_GITLAB_USER_ID` to the intended GitLab account's numeric ID. On first authenticated data access, the backend assigns existing unowned GitLab rows to that account under an advisory transaction lock. If old rows exist and the setting is empty, data API reads fail with a configuration error rather than assigning them to an arbitrary user.
+
+For an existing installation with unowned GitLab rows, an administrator may set `LEGACY_DATA_OWNER_GITLAB_USER_ID` to the GitLab numeric user ID that should own those rows. The service assigns legacy rows only after that GitLab user exists and makes a request; other users cannot trigger or view the migration.
+
+## Inbox
+
+`GET /api/v1/inbox` returns user-scoped `pending_plan_approval` and `ready_for_review` counts.
+
+## Issue plans
+
+`GET /api/v1/issues?status=DRAFT&limit=50&offset=0`
+
+`status` is optional and accepts `DRAFT`, `PENDING_APPROVAL`, `RUNNING`, `PARTIAL_MERGED`, `COMPLETED`, or `CANCELLED`. `limit` defaults to 50 and is limited to 1–100. `offset` defaults to 0. The response contains `items`, `limit`, and `offset`; every item includes source `provider`, project path, provider project ID, and imported Issue metadata.
+
+`GET /api/v1/issues/{issueId}` accepts the plan UUID, provider Issue number, or `project/path#number`. Lookups are restricted to the signed-in user's plans.
+
+`POST /api/v1/issues/import`
+
+```json
+{"provider":"github","project_path":"team/issues","iid":101}
+```
+
+The provider must be connected to the signed-in GitLab user, and the source project must first be registered with `kind: "issue"`. The service fetches the Issue from the selected provider and creates a user-owned `DRAFT` plan. Repeating an import is idempotent.
+
+`PUT /api/v1/issues/{issueId}/plan` saves the subtask layout for an editable (`DRAFT` or `PENDING_APPROVAL`) plan.
+
+```json
+{
+  "expected_revision": 0,
+  "subtasks": [
+    {"id":"existing-subtask-id","title":"Update shared component","prompt":"...","repository_id":"business-repository-id","execution_wave":1,"sort_order":0},
+    {"title":"Upgrade application usage","prompt":"...","repository_id":"another-repository-id","execution_wave":2,"sort_order":0}
+  ]
+}
+```
+
+Omit `id` for a new subtask. The array replaces the whole layout. Waves must be contiguous from 1; task ordering within a wave must be unique and contiguous from 0. The backend validates and saves the layout atomically, rejects stale revisions with 409, and does not dispatch tasks.
+
+## Repositories
+
+`GET /api/v1/repos` returns `{ "items": [...] }` for the signed-in user.
+
+`POST /api/v1/repos`
+
+```json
+{"provider":"gitlab","kind":"business","project_path":"team/web-app","description":"Customer portal","tech_stack":["React","TypeScript"],"agent_image":"node:22"}
+```
+
+`provider` is `gitlab`, `github`, or `gitee`; the selected provider must be configured and connected. `kind` is `issue` or `business`. The provider client resolves project metadata; the repository is saved under the current user's account. `description`, `tech_stack`, and `agent_image` are optional.
+
+## Runs
+
+`GET /api/v1/runs` returns user-scoped `running`, `queued`, `concurrency_cap`, and up to 100 recent `active_runs`.
+
+## Settings
+
+`GET /api/v1/settings` returns global provider configuration readiness and the signed-in user's linked provider status, plus non-secret LLM/model URLs and global execution policy values. Tokens, API keys, webhook secrets, and database credentials are never included.
+
+## Errors
+
+Invalid inputs return HTTP 400, inaccessible or missing resources return 404, duplicate repository registration returns 409, unauthenticated requests return 401, and unavailable provider/database services return 502 or 500 respectively. Errors use the common envelope with a non-zero `code` and a localized `message`.
+
+PR/MR creation, CI/Webhook synchronization, comments, and merge operations are not implemented by this API version.

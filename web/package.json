@@ -14,6 +14,9 @@
     "format:check": "prettier --check \"src/**/*.{ts,tsx,css}\" \"vite.config.ts\" \".oxlintrc.json\" \".prettierrc.json\" \"tsconfig*.json\" \"package.json\""
   },
   "dependencies": {
+    "@dnd-kit/core": "^6.3.1",
+    "@dnd-kit/sortable": "^10.0.0",
+    "@dnd-kit/utilities": "^3.2.2",
     "@phosphor-icons/react": "^2.1.10",
     "@tanstack/react-router": "^1.171.0",
     "motion": "^15.0.2",

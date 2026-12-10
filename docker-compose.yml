@@ -1,4 +1,20 @@
 services:
+  db:
+    image: postgres:17-alpine
+    container_name: codedispatch-db
+    environment:
+      POSTGRES_DB: codedispatch
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+    volumes:
+      - codedispatch-postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d codedispatch"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
   backend:
     build:
       context: ./backend
@@ -9,7 +25,11 @@ services:
         required: false
     environment:
       APP_PORT: 8080
+      DATABASE_DSN: ${DATABASE_DSN:-postgres://postgres:${POSTGRES_PASSWORD:-postgres}@db:5432/codedispatch?sslmode=disable}
       CORS_ALLOW_ORIGINS: ${CORS_ALLOW_ORIGINS:-http://localhost:5173,http://localhost:3000,http://localhost}
+    depends_on:
+      db:
+        condition: service_healthy
     ports:
       - "${BACKEND_PORT:-8080}:8080"
     healthcheck:
@@ -22,7 +42,7 @@ services:
 
   frontend:
     build:
-      context: ./frontend
+      context: ./web
       dockerfile: Dockerfile
     container_name: codedispatch-frontend
     ports:
@@ -31,3 +51,6 @@ services:
       backend:
         condition: service_healthy
     restart: unless-stopped
+
+volumes:
+  codedispatch-postgres:

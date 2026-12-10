@@ -6,20 +6,82 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 
+	"codedispatch-preview/internal/auth"
 	"codedispatch-preview/internal/model"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 var ErrNotFound = errors.New("not found")
 var ErrConflict = errors.New("conflict")
+var ErrInvalid = errors.New("invalid repository data")
+var ErrLegacyOwnership = errors.New("legacy GitLab rows require an explicit owner")
 
-type Postgres struct{ db *sql.DB }
+type Postgres struct {
+	db                      *sql.DB
+	legacyOwnerGitLabUserID string
+}
 
-func NewPostgres(db *sql.DB) *Postgres { return &Postgres{db: db} }
+func NewPostgres(db *sql.DB, legacyOwnerGitLabUserID ...string) *Postgres {
+	owner := ""
+	if len(legacyOwnerGitLabUserID) > 0 {
+		owner = strings.TrimSpace(legacyOwnerGitLabUserID[0])
+	}
+	return &Postgres{db: db, legacyOwnerGitLabUserID: owner}
+}
 
-func (p *Postgres) ListRepositories(ctx context.Context) ([]model.Repository, error) {
-	rows, err := p.db.QueryContext(ctx, `SELECT id, kind, project_path, name, web_url, clone_url, default_branch, description, tech_stack, agent_image, gitlab_project_id, created_at FROM repositories ORDER BY kind, name`)
+func (p *Postgres) claimLegacyRows(ctx context.Context, ownerID string) error {
+	configuredGitLabID := strings.TrimSpace(p.legacyOwnerGitLabUserID)
+	if ownerID == "" {
+		return nil
+	}
+	tx, err := p.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	var lockAcquired any
+	if err := tx.QueryRowContext(ctx, `SELECT pg_advisory_xact_lock(721934821)`).Scan(&lockAcquired); err != nil {
+		return err
+	}
+	var unclaimed int
+	if err := tx.QueryRowContext(ctx, `SELECT (SELECT COUNT(*) FROM repositories WHERE owner_id IS NULL AND provider='gitlab')+(SELECT COUNT(*) FROM issue_plans WHERE owner_id IS NULL AND provider='gitlab')`).Scan(&unclaimed); err != nil {
+		return err
+	}
+	if unclaimed == 0 {
+		return tx.Commit()
+	}
+	if configuredGitLabID == "" {
+		return ErrLegacyOwnership
+	}
+	var configuredOwnerID string
+	err = tx.QueryRowContext(ctx, `SELECT id FROM users WHERE gitlab_user_id=$1`, configuredGitLabID).Scan(&configuredOwnerID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrLegacyOwnership
+	}
+	if err != nil {
+		return err
+	}
+	if ownerID != configuredOwnerID {
+		return ErrLegacyOwnership
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE repositories SET owner_id=$1 WHERE owner_id IS NULL AND provider='gitlab'`, configuredOwnerID); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE issue_plans SET owner_id=$1 WHERE owner_id IS NULL AND provider='gitlab'`, configuredOwnerID); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func (p *Postgres) ListRepositories(ctx context.Context, ownerID string) ([]model.Repository, error) {
+	if err := p.claimLegacyRows(ctx, ownerID); err != nil {
+		return nil, err
+	}
+	rows, err := p.db.QueryContext(ctx, `SELECT id, COALESCE(owner_id, ''), kind, provider, project_path, provider_project_id, name, web_url, clone_url, default_branch, description, tech_stack, agent_image, created_at FROM repositories WHERE owner_id=$1 ORDER BY kind, name`, ownerID)
 	if err != nil {
 		return nil, err
 	}
@@ -36,11 +98,24 @@ func (p *Postgres) ListRepositories(ctx context.Context) ([]model.Repository, er
 }
 
 func (p *Postgres) CreateRepository(ctx context.Context, repo model.Repository) (model.Repository, error) {
+	if err:=p.claimLegacyRows(ctx,repo.OwnerID);err!=nil{return model.Repository{},err}
 	techStack, err := json.Marshal(repo.TechStack)
 	if err != nil {
 		return model.Repository{}, err
 	}
-	_, err = p.db.ExecContext(ctx, `INSERT INTO repositories(id, kind, project_path, gitlab_project_id, name, web_url, clone_url, default_branch, description, tech_stack, agent_image) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`, repo.ID, repo.Kind, repo.ProjectPath, repo.GitLabProjectID, repo.Name, repo.WebURL, repo.CloneURL, repo.DefaultBranch, repo.Description, techStack, repo.AgentImage)
+	var ownerID any
+	if repo.OwnerID != "" {
+		ownerID = repo.OwnerID
+	}
+	var gitLabProjectID any
+	if repo.Provider == "gitlab" && repo.ProviderProjectID != "" {
+		parsedID, parseErr := strconv.ParseInt(repo.ProviderProjectID, 10, 64)
+		if parseErr != nil {
+			return model.Repository{}, fmt.Errorf("invalid GitLab project id: %w", parseErr)
+		}
+		gitLabProjectID = parsedID
+	}
+	_, err = p.db.ExecContext(ctx, `INSERT INTO repositories(id, owner_id, kind, provider, project_path, provider_project_id, gitlab_project_id, name, web_url, clone_url, default_branch, description, tech_stack, agent_image) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`, repo.ID, ownerID, repo.Kind, repo.Provider, repo.ProjectPath, repo.ProviderProjectID, gitLabProjectID, repo.Name, repo.WebURL, repo.CloneURL, repo.DefaultBranch, repo.Description, techStack, repo.AgentImage)
 	if err != nil {
 		if isUniqueViolation(err) {
 			return model.Repository{}, ErrConflict
@@ -51,7 +126,7 @@ func (p *Postgres) CreateRepository(ctx context.Context, repo model.Repository) 
 }
 
 func (p *Postgres) repositoryByID(ctx context.Context, id string) (model.Repository, error) {
-	return scanRepository(p.db.QueryRowContext(ctx, `SELECT id, kind, project_path, name, web_url, clone_url, default_branch, description, tech_stack, agent_image, gitlab_project_id, created_at FROM repositories WHERE id = $1`, id))
+	return scanRepository(p.db.QueryRowContext(ctx, `SELECT id, COALESCE(owner_id, ''), kind, provider, project_path, provider_project_id, name, web_url, clone_url, default_branch, description, tech_stack, agent_image, created_at FROM repositories WHERE id = $1`, id))
 }
 
 type rowScanner interface{ Scan(...any) error }
@@ -59,7 +134,7 @@ type rowScanner interface{ Scan(...any) error }
 func scanRepository(row rowScanner) (model.Repository, error) {
 	var repo model.Repository
 	var techStack []byte
-	err := row.Scan(&repo.ID, &repo.Kind, &repo.ProjectPath, &repo.Name, &repo.WebURL, &repo.CloneURL, &repo.DefaultBranch, &repo.Description, &techStack, &repo.AgentImage, &repo.GitLabProjectID, &repo.CreatedAt)
+	err := row.Scan(&repo.ID, &repo.OwnerID, &repo.Kind, &repo.Provider, &repo.ProjectPath, &repo.ProviderProjectID, &repo.Name, &repo.WebURL, &repo.CloneURL, &repo.DefaultBranch, &repo.Description, &techStack, &repo.AgentImage, &repo.CreatedAt)
 	if err != nil {
 		return model.Repository{}, err
 	}
@@ -72,8 +147,11 @@ func scanRepository(row rowScanner) (model.Repository, error) {
 	return repo, nil
 }
 
-func (p *Postgres) ListIssuePlans(ctx context.Context, status string, limit, offset int) ([]model.IssuePlan, error) {
-	rows, err := p.db.QueryContext(ctx, `SELECT id, project_path, issue_iid, title, description, gitlab_state, web_url, status, created_at, updated_at FROM issue_plans WHERE ($1 = '' OR status = $1) ORDER BY updated_at DESC, created_at DESC LIMIT $2 OFFSET $3`, status, limit, offset)
+func (p *Postgres) ListIssuePlans(ctx context.Context, ownerID, status string, limit, offset int) ([]model.IssuePlan, error) {
+	if err := p.claimLegacyRows(ctx, ownerID); err != nil {
+		return nil, err
+	}
+	rows, err := p.db.QueryContext(ctx, `SELECT id, COALESCE(owner_id, ''), provider, project_path, provider_project_id, issue_iid, title, description, gitlab_state, web_url, status, workflow_revision, created_at, updated_at FROM issue_plans WHERE owner_id=$1 AND ($2 = '' OR status = $2) ORDER BY updated_at DESC, created_at DESC LIMIT $3 OFFSET $4`, ownerID, status, limit, offset)
 	if err != nil {
 		return nil, err
 	}
@@ -81,7 +159,7 @@ func (p *Postgres) ListIssuePlans(ctx context.Context, status string, limit, off
 	result := make([]model.IssuePlan, 0)
 	for rows.Next() {
 		var item model.IssuePlan
-		if err := rows.Scan(&item.ID, &item.ProjectPath, &item.IssueIID, &item.Title, &item.Description, &item.GitLabState, &item.WebURL, &item.Status, &item.CreatedAt, &item.UpdatedAt); err != nil {
+		if err := rows.Scan(&item.ID, &item.OwnerID, &item.Provider, &item.ProjectPath, &item.ProviderProjectID, &item.IssueIID, &item.Title, &item.Description, &item.GitLabState, &item.WebURL, &item.Status, &item.WorkflowRevision, &item.CreatedAt, &item.UpdatedAt); err != nil {
 			return nil, err
 		}
 		item.Subtasks = []model.Subtask{}
@@ -100,10 +178,13 @@ func (p *Postgres) ListIssuePlans(ctx context.Context, status string, limit, off
 	return result, nil
 }
 
-func (p *Postgres) GetIssuePlan(ctx context.Context, id string) (model.IssuePlan, error) {
+func (p *Postgres) GetIssuePlan(ctx context.Context, ownerID, id string) (model.IssuePlan, error) {
+	if err := p.claimLegacyRows(ctx, ownerID); err != nil {
+		return model.IssuePlan{}, err
+	}
 	var item model.IssuePlan
-	err := p.db.QueryRowContext(ctx, `SELECT id, project_path, issue_iid, title, description, gitlab_state, web_url, status, created_at, updated_at FROM issue_plans WHERE id = $1 OR (project_path || '#' || issue_iid::text) = $1 OR issue_iid::text = $1 ORDER BY CASE WHEN id = $1 THEN 0 WHEN (project_path || '#' || issue_iid::text) = $1 THEN 1 ELSE 2 END, updated_at DESC LIMIT 1`, id).
-		Scan(&item.ID, &item.ProjectPath, &item.IssueIID, &item.Title, &item.Description, &item.GitLabState, &item.WebURL, &item.Status, &item.CreatedAt, &item.UpdatedAt)
+	err := p.db.QueryRowContext(ctx, `SELECT id, COALESCE(owner_id, ''), provider, project_path, provider_project_id, issue_iid, title, description, gitlab_state, web_url, status, workflow_revision, created_at, updated_at FROM issue_plans WHERE owner_id=$2 AND (id = $1 OR (project_path || '#' || issue_iid::text) = $1 OR issue_iid::text = $1) ORDER BY CASE WHEN id = $1 THEN 0 WHEN (project_path || '#' || issue_iid::text) = $1 THEN 1 ELSE 2 END, updated_at DESC LIMIT 1`, id, ownerID).
+		Scan(&item.ID, &item.OwnerID, &item.Provider, &item.ProjectPath, &item.ProviderProjectID, &item.IssueIID, &item.Title, &item.Description, &item.GitLabState, &item.WebURL, &item.Status, &item.WorkflowRevision, &item.CreatedAt, &item.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return model.IssuePlan{}, ErrNotFound
 	}
@@ -115,7 +196,7 @@ func (p *Postgres) GetIssuePlan(ctx context.Context, id string) (model.IssuePlan
 }
 
 func (p *Postgres) listSubtasks(ctx context.Context, issuePlanID string) ([]model.Subtask, error) {
-	rows, err := p.db.QueryContext(ctx, `SELECT s.id, s.issue_plan_id, s.title, s.prompt, COALESCE(s.repository_id, ''), COALESCE(r.name, ''), s.status, s.mr_url, s.pipeline_url, s.created_at, s.updated_at FROM subtasks s LEFT JOIN repositories r ON r.id = s.repository_id WHERE s.issue_plan_id = $1 ORDER BY s.created_at, s.id`, issuePlanID)
+	rows, err := p.db.QueryContext(ctx, `SELECT s.id, s.issue_plan_id, s.title, s.prompt, COALESCE(s.repository_id, ''), COALESCE(r.name, ''), s.execution_wave, s.sort_order, s.status, s.mr_url, s.pipeline_url, s.created_at, s.updated_at FROM subtasks s LEFT JOIN repositories r ON r.id = s.repository_id WHERE s.issue_plan_id = $1 ORDER BY s.execution_wave, s.sort_order, s.created_at, s.id`, issuePlanID)
 	if err != nil {
 		return nil, err
 	}
@@ -123,7 +204,7 @@ func (p *Postgres) listSubtasks(ctx context.Context, issuePlanID string) ([]mode
 	result := make([]model.Subtask, 0)
 	for rows.Next() {
 		var task model.Subtask
-		if err := rows.Scan(&task.ID, &task.IssuePlanID, &task.Title, &task.Prompt, &task.RepositoryID, &task.RepositoryName, &task.Status, &task.MRURL, &task.PipelineURL, &task.CreatedAt, &task.UpdatedAt); err != nil {
+		if err := rows.Scan(&task.ID, &task.IssuePlanID, &task.Title, &task.Prompt, &task.RepositoryID, &task.RepositoryName, &task.ExecutionWave, &task.SortOrder, &task.Status, &task.MRURL, &task.PipelineURL, &task.CreatedAt, &task.UpdatedAt); err != nil {
 			return nil, err
 		}
 		result = append(result, task)
@@ -131,36 +212,161 @@ func (p *Postgres) listSubtasks(ctx context.Context, issuePlanID string) ([]mode
 	return result, rows.Err()
 }
 
+func (p *Postgres) SaveWorkflowLayout(ctx context.Context, ownerID, id string, expectedRevision int, tasks []model.Subtask) (model.IssuePlan, error) {
+	if err:=p.claimLegacyRows(ctx,ownerID);err!=nil{return model.IssuePlan{},err}
+	tx, err := p.db.BeginTx(ctx, nil)
+	if err != nil {
+		return model.IssuePlan{}, err
+	}
+	defer tx.Rollback()
+
+	var planID, status string
+	var revision int
+	err = tx.QueryRowContext(ctx, `SELECT id, status, workflow_revision FROM issue_plans WHERE owner_id=$2 AND (id = $1 OR (project_path || '#' || issue_iid::text) = $1 OR issue_iid::text = $1) ORDER BY CASE WHEN id = $1 THEN 0 WHEN (project_path || '#' || issue_iid::text) = $1 THEN 1 ELSE 2 END, updated_at DESC LIMIT 1 FOR UPDATE`, id, ownerID).Scan(&planID, &status, &revision)
+	if errors.Is(err, sql.ErrNoRows) {
+		return model.IssuePlan{}, ErrNotFound
+	}
+	if err != nil {
+		return model.IssuePlan{}, err
+	}
+	if status != "DRAFT" && status != "PENDING_APPROVAL" {
+		return model.IssuePlan{}, ErrConflict
+	}
+	if revision != expectedRevision {
+		return model.IssuePlan{}, ErrConflict
+	}
+
+	existingIDs := make(map[string]struct{})
+	rows, err := tx.QueryContext(ctx, `SELECT id FROM subtasks WHERE issue_plan_id = $1`, planID)
+	if err != nil {
+		return model.IssuePlan{}, err
+	}
+	for rows.Next() {
+		var taskID string
+		if err := rows.Scan(&taskID); err != nil {
+			rows.Close()
+			return model.IssuePlan{}, err
+		}
+		existingIDs[taskID] = struct{}{}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return model.IssuePlan{}, err
+	}
+	rows.Close()
+
+	keptIDs := make(map[string]struct{}, len(tasks))
+	for _, task := range tasks {
+		if task.RepositoryID != "" {
+			var valid bool
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM repositories WHERE id = $1 AND kind = 'business' AND owner_id=$2)`, task.RepositoryID, ownerID).Scan(&valid); err != nil {
+				return model.IssuePlan{}, err
+			}
+			if !valid {
+				return model.IssuePlan{}, ErrInvalid
+			}
+		}
+		if task.ID == "" {
+			continue
+		}
+		if _, belongs := existingIDs[task.ID]; !belongs {
+			return model.IssuePlan{}, ErrInvalid
+		}
+		keptIDs[task.ID] = struct{}{}
+	}
+	for taskID := range existingIDs {
+		if _, keep := keptIDs[taskID]; !keep {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM subtasks WHERE id = $1 AND issue_plan_id = $2`, taskID, planID); err != nil {
+				return model.IssuePlan{}, err
+			}
+		}
+	}
+	for _, task := range tasks {
+		var repositoryID any
+		if task.RepositoryID != "" {
+			repositoryID = task.RepositoryID
+		}
+		if task.ID == "" {
+			taskID := uuid.NewString()
+			_, err = tx.ExecContext(ctx, `INSERT INTO subtasks(id, issue_plan_id, title, prompt, repository_id, execution_wave, sort_order) VALUES($1,$2,$3,$4,$5,$6,$7)`, taskID, planID, task.Title, task.Prompt, repositoryID, task.ExecutionWave, task.SortOrder)
+		} else {
+			_, err = tx.ExecContext(ctx, `UPDATE subtasks SET title = $1, prompt = $2, repository_id = $3, execution_wave = $4, sort_order = $5, updated_at = NOW() WHERE id = $6 AND issue_plan_id = $7`, task.Title, task.Prompt, repositoryID, task.ExecutionWave, task.SortOrder, task.ID, planID)
+		}
+		if err != nil {
+			return model.IssuePlan{}, err
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE issue_plans SET workflow_revision = workflow_revision + 1, updated_at = NOW() WHERE id = $1`, planID); err != nil {
+		return model.IssuePlan{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return model.IssuePlan{}, err
+	}
+	return p.GetIssuePlan(ctx, ownerID, planID)
+}
+
 func (p *Postgres) ImportIssue(ctx context.Context, item model.IssuePlan) (model.IssuePlan, bool, error) {
-	_, err := p.db.ExecContext(ctx, `INSERT INTO issue_plans(id, project_path, issue_iid, title, description, gitlab_state, web_url) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(project_path, issue_iid) DO NOTHING`, item.ID, item.ProjectPath, item.IssueIID, item.Title, item.Description, item.GitLabState, item.WebURL)
+	if item.OwnerID == "" {
+		item.OwnerID = auth.UserID(ctx)
+	}
+	if item.ProviderProjectID == "" {
+		item.ProviderProjectID = item.ProjectPath
+	}
+	if item.OwnerID == "" {
+		return model.IssuePlan{}, false, ErrInvalid
+	}
+	var ownerID any
+	if item.OwnerID != "" {
+		ownerID = item.OwnerID
+	}
+	var id string
+	err := p.db.QueryRowContext(ctx, `INSERT INTO issue_plans(id, owner_id, provider, project_path, provider_project_id, issue_iid, title, description, gitlab_state, web_url, status) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) ON CONFLICT DO NOTHING RETURNING id`, item.ID, ownerID, item.Provider, item.ProjectPath, item.ProviderProjectID, item.IssueIID, item.Title, item.Description, item.GitLabState, item.WebURL, item.Status).Scan(&id)
+	created := err == nil
+	if errors.Is(err, sql.ErrNoRows) {
+		err = p.db.QueryRowContext(ctx, `SELECT id FROM issue_plans WHERE owner_id=$1 AND provider=$2 AND provider_project_id=$3 AND issue_iid=$4 ORDER BY updated_at DESC LIMIT 1`, item.OwnerID, item.Provider, item.ProviderProjectID, item.IssueIID).Scan(&id)
+	}
 	if err != nil {
 		return model.IssuePlan{}, false, err
 	}
-	created, err := p.GetIssuePlan(ctx, item.ID)
-	if err == nil {
-		return created, true, nil
-	}
-	if !errors.Is(err, ErrNotFound) {
-		return model.IssuePlan{}, false, err
-	}
-	created, err = p.GetIssuePlan(ctx, item.ProjectPath+"#"+fmt.Sprint(item.IssueIID))
-	return created, false, err
+	result, err := p.getIssuePlanByID(ctx, item.OwnerID, id)
+	return result, created, err
 }
 
-func (p *Postgres) InboxSummary(ctx context.Context) (model.InboxSummary, error) {
+func (p *Postgres) getIssuePlanByID(ctx context.Context, ownerID, id string) (model.IssuePlan, error) {
+	var item model.IssuePlan
+	err := p.db.QueryRowContext(ctx, `SELECT id, COALESCE(owner_id, ''), provider, project_path, provider_project_id, issue_iid, title, description, gitlab_state, web_url, status, workflow_revision, created_at, updated_at FROM issue_plans WHERE owner_id=$1 AND id=$2`, ownerID, id).Scan(&item.ID, &item.OwnerID, &item.Provider, &item.ProjectPath, &item.ProviderProjectID, &item.IssueIID, &item.Title, &item.Description, &item.GitLabState, &item.WebURL, &item.Status, &item.WorkflowRevision, &item.CreatedAt, &item.UpdatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return model.IssuePlan{}, ErrNotFound
+	}
+	if err != nil {
+		return model.IssuePlan{}, err
+	}
+	item.Subtasks, err = p.listSubtasks(ctx, item.ID)
+	return item, err
+}
+
+func (p *Postgres) InboxSummary(ctx context.Context, ownerID string) (model.InboxSummary, error) {
+	if err:=p.claimLegacyRows(ctx,ownerID);err!=nil{return model.InboxSummary{},err}
+	if err := p.claimLegacyRows(ctx, ownerID); err != nil {
+		return model.InboxSummary{}, err
+	}
 	var summary model.InboxSummary
-	err := p.db.QueryRowContext(ctx, `SELECT (SELECT COUNT(*) FROM issue_plans WHERE status = 'PENDING_APPROVAL'), (SELECT COUNT(*) FROM subtasks WHERE status = 'READY_FOR_REVIEW')`).Scan(&summary.PendingPlanApproval, &summary.ReadyForReview)
+	err := p.db.QueryRowContext(ctx, `SELECT (SELECT COUNT(*) FROM issue_plans WHERE owner_id=$1 AND status = 'PENDING_APPROVAL'), (SELECT COUNT(*) FROM subtasks s JOIN issue_plans i ON i.id=s.issue_plan_id WHERE i.owner_id=$1 AND s.status = 'READY_FOR_REVIEW')`, ownerID).Scan(&summary.PendingPlanApproval, &summary.ReadyForReview)
 	return summary, err
 }
 
-func (p *Postgres) RunsSummary(ctx context.Context, concurrencyCap int) (model.RunsSummary, error) {
+func (p *Postgres) RunsSummary(ctx context.Context, ownerID string, concurrencyCap int) (model.RunsSummary, error) {
+	if err:=p.claimLegacyRows(ctx,ownerID);err!=nil{return model.RunsSummary{},err}
+	if err := p.claimLegacyRows(ctx, ownerID); err != nil {
+		return model.RunsSummary{}, err
+	}
 	var summary model.RunsSummary
 	summary.ConcurrencyCap = concurrencyCap
-	err := p.db.QueryRowContext(ctx, `SELECT COUNT(*) FILTER (WHERE status IN ('RUNNING','MERGING')), COUNT(*) FILTER (WHERE status IN ('QUEUED','MERGE_QUEUED')) FROM subtasks`).Scan(&summary.Running, &summary.Queued)
+	err := p.db.QueryRowContext(ctx, `SELECT COUNT(*) FILTER (WHERE s.status IN ('RUNNING','MERGING')), COUNT(*) FILTER (WHERE s.status IN ('QUEUED','MERGE_QUEUED')) FROM subtasks s JOIN issue_plans i ON i.id=s.issue_plan_id WHERE i.owner_id=$1`, ownerID).Scan(&summary.Running, &summary.Queued)
 	if err != nil {
 		return model.RunsSummary{}, err
 	}
-	rows, err := p.db.QueryContext(ctx, `SELECT s.id, s.issue_plan_id, i.title, COALESCE(r.name, ''), s.status, s.updated_at FROM subtasks s JOIN issue_plans i ON i.id=s.issue_plan_id LEFT JOIN repositories r ON r.id=s.repository_id WHERE s.status IN ('RUNNING','QUEUED','MERGING','MERGE_QUEUED') ORDER BY s.updated_at DESC LIMIT 100`)
+	rows, err := p.db.QueryContext(ctx, `SELECT s.id, s.issue_plan_id, i.title, COALESCE(r.name, ''), s.status, s.updated_at FROM subtasks s JOIN issue_plans i ON i.id=s.issue_plan_id LEFT JOIN repositories r ON r.id=s.repository_id AND r.owner_id=i.owner_id WHERE i.owner_id=$1 AND s.status IN ('RUNNING','QUEUED','MERGING','MERGE_QUEUED') ORDER BY s.updated_at DESC LIMIT 100`, ownerID)
 	if err != nil {
 		return model.RunsSummary{}, err
 	}
@@ -177,5 +383,9 @@ func (p *Postgres) RunsSummary(ctx context.Context, concurrencyCap int) (model.R
 }
 
 func isUniqueViolation(err error) bool {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) {
+		return pgErr.Code == "23505"
+	}
 	return strings.Contains(err.Error(), "SQLSTATE 23505") || strings.Contains(err.Error(), "duplicate key")
 }

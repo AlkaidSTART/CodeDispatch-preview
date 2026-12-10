@@ -48,7 +48,7 @@ func (g *GitLabClient) GetProject(ctx context.Context, projectPath string) (GitL
 	return project, nil
 }
 
-func (g *GitLabClient) GetIssue(ctx context.Context, projectID, iid int) (GitLabIssue, error) {
+func (g *GitLabClient) GetIssue(ctx context.Context, projectID int64, iid int) (GitLabIssue, error) {
 	var issue GitLabIssue
 	err := g.getJSON(ctx, fmt.Sprintf("/projects/%d/issues/%d", projectID, iid), &issue)
 	if err != nil {
@@ -59,7 +59,7 @@ func (g *GitLabClient) GetIssue(ctx context.Context, projectID, iid int) (GitLab
 
 func (g *GitLabClient) getJSON(ctx context.Context, path string, target any) error {
 	base, err := url.Parse(g.baseURL)
-	if err != nil || (base.Scheme != "http" && base.Scheme != "https") || base.Host == "" {
+	if err != nil || (base.Scheme != "http" && base.Scheme != "https") || base.Host == "" || base.User != nil || base.RawQuery != "" || base.Fragment != "" {
 		return ErrGitLabUnavailable
 	}
 	endpoint := strings.TrimRight(base.String(), "/") + "/api/v4" + path

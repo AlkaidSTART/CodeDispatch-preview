@@ -1,7 +1,7 @@
 import { createMemoryHistory } from '@tanstack/react-router'
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { beforeEach, expect, test } from 'vitest'
+import { beforeEach, expect, test, vi } from 'vitest'
 import { App } from './App'
 import { createAppRouter } from './router'
 import { useUiStore } from './stores/uiStore'
@@ -69,21 +69,49 @@ test('navigates across all sidebar routes and updates active state', async () =>
 })
 
 test('opens issue detail route while keeping 任务编排 active in sidebar', async () => {
-  const user = userEvent.setup()
-  renderAtPath('/issues')
+  const fetchMock = vi
+    .spyOn(globalThis, 'fetch')
+    .mockImplementation(async (input) => {
+      const url = String(input)
+      if (url.endsWith('/issues/101')) {
+        return Response.json({
+          code: 0,
+          message: 'ok',
+          data: {
+            id: 'plan-101',
+            project_path: 'group/issues',
+            issue_iid: 101,
+            title: 'Improve customer portal',
+            description: '',
+            web_url: '',
+            status: 'DRAFT',
+            workflow_revision: 0,
+            subtasks: [],
+          },
+        })
+      }
+      if (url.endsWith('/repos')) {
+        return Response.json({ code: 0, message: 'ok', data: { items: [] } })
+      }
+      throw new Error(`Unexpected request: ${url}`)
+    })
 
-  await screen.findByRole('heading', { name: '任务编排' })
-  await user.click(screen.getByRole('link', { name: '预览详情页骨架' }))
+  try {
+    renderAtPath('/issues/101')
+    expect(
+      await screen.findByRole('heading', {
+        name: '#101 Improve customer portal',
+      }),
+    ).toBeInTheDocument()
 
-  expect(
-    await screen.findByRole('heading', { name: 'Issue #101' }),
-  ).toBeInTheDocument()
-
-  const nav = screen.getByRole('navigation', { name: '主导航' })
-  expect(within(nav).getByRole('link', { name: '任务编排' })).toHaveAttribute(
-    'aria-current',
-    'page',
-  )
+    const nav = screen.getByRole('navigation', { name: '主导航' })
+    expect(within(nav).getByRole('link', { name: '任务编排' })).toHaveAttribute(
+      'aria-current',
+      'page',
+    )
+  } finally {
+    fetchMock.mockRestore()
+  }
 })
 
 test('toggles sidebar collapsed state via Zustand store', async () => {
@@ -109,4 +137,113 @@ test('renders standalone login route without the sidebar', async () => {
   expect(
     screen.queryByRole('navigation', { name: '主导航' }),
   ).not.toBeInTheDocument()
+})
+
+test('loads a workflow plan and lets the user add and save a subtask', async () => {
+  const user = userEvent.setup()
+  const plan = {
+    id: 'plan-101',
+    project_path: 'group/issues',
+    issue_iid: 101,
+    title: 'Improve customer portal',
+    description: 'Split this work into repository tasks.',
+    web_url: 'https://gitlab.example/group/issues/-/issues/101',
+    status: 'DRAFT',
+    workflow_revision: 0,
+    updated_at: '2026-12-10T00:00:00Z',
+    subtasks: [],
+  }
+  let savedBody:
+    | {
+        expected_revision: number
+        subtasks: {
+          title: string
+          execution_wave: number
+          sort_order: number
+        }[]
+      }
+    | undefined
+  const fetchMock = vi
+    .spyOn(globalThis, 'fetch')
+    .mockImplementation(async (input, init) => {
+      const url = String(input)
+      if (url.endsWith('/issues/101')) {
+        return Response.json({ code: 0, message: 'ok', data: plan })
+      }
+      if (url.endsWith('/repos')) {
+        return Response.json({
+          code: 0,
+          message: 'ok',
+          data: {
+            items: [
+              {
+                id: 'repo-1',
+                name: 'Portal',
+                project_path: 'group/portal',
+                kind: 'business',
+              },
+            ],
+          },
+        })
+      }
+      if (url.endsWith('/issues/plan-101/plan') && init?.method === 'PUT') {
+        const body = JSON.parse(String(init.body)) as {
+          expected_revision: number
+          subtasks: {
+            title: string
+            execution_wave: number
+            sort_order: number
+          }[]
+        }
+        savedBody = body
+        return Response.json({
+          code: 0,
+          message: 'ok',
+          data: {
+            ...plan,
+            workflow_revision: 1,
+            subtasks: [
+              {
+                id: 'task-1',
+                title: 'Update inbox view',
+                prompt: 'Improve inbox',
+                repository_id: 'repo-1',
+                repository_name: 'Portal',
+                execution_wave: 1,
+                sort_order: 0,
+                status: 'QUEUED',
+              },
+            ],
+          },
+        })
+      }
+      throw new Error(`Unexpected request: ${url}`)
+    })
+
+  try {
+    renderAtPath('/issues/101')
+    expect(
+      await screen.findByRole('heading', {
+        name: '#101 Improve customer portal',
+      }),
+    ).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '添加子任务' }))
+    await user.type(screen.getByLabelText('任务标题'), 'Update inbox view')
+    await user.type(screen.getByLabelText('执行 Prompt'), 'Improve inbox')
+    await user.selectOptions(screen.getByLabelText('目标仓库'), 'repo-1')
+    await user.click(screen.getByRole('button', { name: '保存计划' }))
+
+    expect(savedBody?.expected_revision).toBe(0)
+    expect(savedBody?.subtasks).toHaveLength(1)
+    expect(savedBody?.subtasks[0]).toMatchObject({
+      title: 'Update inbox view',
+      execution_wave: 1,
+      sort_order: 0,
+    })
+    expect(await screen.findByText(/拆分计划已保存/)).toBeInTheDocument()
+    expect(screen.getByText(/当前操作不会派发任务/)).toBeInTheDocument()
+    expect(screen.getByText('计划已保存')).toBeInTheDocument()
+  } finally {
+    fetchMock.mockRestore()
+  }
 })

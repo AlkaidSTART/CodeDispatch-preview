@@ -54,6 +54,12 @@ ensure_env() {
     echo "[INFO] 未找到 backend/.env，已从 backend/.env.example 自动复制默认配置。"
     cp "${env_example}" "${env_file}"
   fi
+
+  if [[ -f "${env_file}" ]] && ! grep -Eq '^TOKEN_ENCRYPTION_KEY=.{1,}$' "${env_file}"; then
+    echo "[ERROR] 请先在 backend/.env 设置 TOKEN_ENCRYPTION_KEY。" >&2
+    echo "       macOS/Linux: openssl rand -base64 32" >&2
+    exit 1
+  fi
 }
 
 main() {

@@ -1,0 +1,1 @@
+ALTER TABLE issue_plans ADD COLUMN IF NOT EXISTS workflow_revision INTEGER NOT NULL DEFAULT 0;

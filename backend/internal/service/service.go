@@ -4,10 +4,14 @@ import (
 	"context"
 	"errors"
 	"net/url"
+	"sort"
+	"strconv"
 	"strings"
 
+	"codedispatch-preview/internal/auth"
 	"codedispatch-preview/internal/config"
 	"codedispatch-preview/internal/model"
+	"codedispatch-preview/internal/provider"
 	"codedispatch-preview/internal/repository"
 
 	"github.com/google/uuid"
@@ -20,27 +24,153 @@ var ErrNotFound = repository.ErrNotFound
 var ErrConflict = repository.ErrConflict
 
 type Store interface {
-	ListRepositories(context.Context) ([]model.Repository, error)
+	ListRepositories(context.Context, string) ([]model.Repository, error)
 	CreateRepository(context.Context, model.Repository) (model.Repository, error)
-	ListIssuePlans(context.Context, string, int, int) ([]model.IssuePlan, error)
-	GetIssuePlan(context.Context, string) (model.IssuePlan, error)
+	ListIssuePlans(context.Context, string, string, int, int) ([]model.IssuePlan, error)
+	GetIssuePlan(context.Context, string, string) (model.IssuePlan, error)
 	ImportIssue(context.Context, model.IssuePlan) (model.IssuePlan, bool, error)
-	InboxSummary(context.Context) (model.InboxSummary, error)
-	RunsSummary(context.Context, int) (model.RunsSummary, error)
+	SaveWorkflowLayout(context.Context, string, string, int, []model.Subtask) (model.IssuePlan, error)
+	InboxSummary(context.Context, string) (model.InboxSummary, error)
+	RunsSummary(context.Context, string, int) (model.RunsSummary, error)
+	ListCredentials(context.Context, string) ([]auth.Credential, error)
+	GetCredential(context.Context, string, string) ([]byte, error)
 }
 
 type App struct {
-	store  Store
-	gitlab *GitLabClient
-	cfg    *config.Config
+	store     Store
+	gitlab    *GitLabClient
+	providers map[string]provider.Client
+	auth      *auth.Service
+	cfg       *config.Config
 }
 
 func New(store Store, gitlab *GitLabClient, cfg *config.Config) *App {
-	return &App{store: store, gitlab: gitlab, cfg: cfg}
+	clients := []provider.Client{provider.NewGitLab(cfg.GitLab, cfg.GitLab.OAuthClientID, cfg.GitLab.OAuthClientSecret), provider.NewGitHub(cfg.GitHub), provider.NewGitee(cfg.Gitee)}
+	byName := map[string]provider.Client{}
+	for _, client := range clients {
+		byName[client.Name()] = client
+	}
+	app := &App{store: store, gitlab: gitlab, providers: byName, cfg: cfg}
+	if authStore, ok := store.(auth.Store); ok {
+		if key, err := auth.EncryptionKey(cfg.Auth.EncryptionKey); err == nil {
+			app.auth, _ = auth.New(authStore, clients, key, cfg.Auth.CookieSecure)
+		}
+	}
+	return app
+}
+
+func (a *App) Auth() *auth.Service { return a.auth }
+
+func (a *App) ProviderClients() []provider.Client {
+	return []provider.Client{a.providers["gitlab"], a.providers["github"], a.providers["gitee"]}
+}
+
+func (a *App) RegisterProviderRepository(ctx context.Context, providerName, kind, projectPath, description string, techStack []string, agentImage string) (model.Repository, error) {
+	providerName = strings.TrimSpace(providerName)
+	kind = strings.TrimSpace(kind)
+	projectPath = strings.Trim(strings.TrimSpace(projectPath), "/")
+	if !validProvider(providerName) || !validProjectPath(projectPath) || (kind != "issue" && kind != "business") {
+		return model.Repository{}, ErrInvalid
+	}
+	client := a.providers[providerName]
+	if client == nil || !client.Configured() {
+		return model.Repository{}, auth.ErrNotConfigured
+	}
+	token, err := a.accessToken(ctx, providerName)
+	if err != nil {
+		return model.Repository{}, err
+	}
+	project, err := client.GetProject(ctx, token, projectPath)
+	if errors.Is(err, provider.ErrNotFound) {
+		return model.Repository{}, ErrNotFound
+	}
+	if err != nil {
+		return model.Repository{}, ErrGitLabUnavailable
+	}
+	if techStack == nil {
+		techStack = []string{}
+	}
+	return a.store.CreateRepository(ctx, model.Repository{ID: uuid.NewString(), OwnerID: auth.UserID(ctx), Kind: kind, Provider: providerName, ProjectPath: project.Path, ProviderProjectID: project.ID, Name: project.Name, WebURL: project.WebURL, CloneURL: project.CloneURL, DefaultBranch: project.DefaultBranch, Description: strings.TrimSpace(description), TechStack: techStack, AgentImage: strings.TrimSpace(agentImage)})
+}
+
+func (a *App) ImportProviderIssue(ctx context.Context, providerName, projectPath string, iid int) (model.IssuePlan, bool, error) {
+	providerName = strings.TrimSpace(providerName)
+	projectPath = strings.Trim(strings.TrimSpace(projectPath), "/")
+	if !validProvider(providerName) || !validProjectPath(projectPath) || iid < 1 {
+		return model.IssuePlan{}, false, ErrInvalid
+	}
+	repos, err := a.store.ListRepositories(ctx, auth.UserID(ctx))
+	if err != nil {
+		return model.IssuePlan{}, false, err
+	}
+	var issueRepo *model.Repository
+	for i := range repos {
+		if repos[i].Kind == "issue" && repos[i].Provider == providerName && repos[i].ProjectPath == projectPath {
+			issueRepo = &repos[i]
+			break
+		}
+	}
+	if issueRepo == nil {
+		return model.IssuePlan{}, false, ErrNotFound
+	}
+	client := a.providers[providerName]
+	if client == nil || !client.Configured() {
+		return model.IssuePlan{}, false, auth.ErrNotConfigured
+	}
+	token, err := a.accessToken(ctx, providerName)
+	if err != nil {
+		return model.IssuePlan{}, false, err
+	}
+	issue, err := client.GetIssue(ctx, token, issueRepo.ProjectPath, iid)
+	if errors.Is(err, provider.ErrNotFound) {
+		return model.IssuePlan{}, false, ErrNotFound
+	}
+	if err != nil {
+		return model.IssuePlan{}, false, ErrGitLabUnavailable
+	}
+	return a.store.ImportIssue(ctx, model.IssuePlan{ID: uuid.NewString(), OwnerID: auth.UserID(ctx), Provider: providerName, ProjectPath: issueRepo.ProjectPath, ProviderProjectID: issueRepo.ProviderProjectID, IssueIID: issue.Number, Title: issue.Title, Description: issue.Body, GitLabState: issue.State, WebURL: issue.WebURL, Status: "DRAFT"})
+}
+
+func (a *App) accessToken(ctx context.Context, providerName string) (provider.Token, error) {
+	if a.auth == nil {
+		return provider.Token{}, auth.ErrNotConfigured
+	}
+	return a.auth.AccessToken(ctx, auth.UserID(ctx), providerName)
+}
+
+func validProvider(value string) bool {
+	return value == "gitlab" || value == "github" || value == "gitee"
+}
+func validProjectPath(value string) bool {
+	if value == "" || strings.Contains(value, "..") || strings.ContainsAny(value, "?#\\ ") {
+		return false
+	}
+	for _, part := range strings.Split(value, "/") {
+		if part == "" || part == "." {
+			return false
+		}
+	}
+	return true
 }
 
 func (a *App) ListRepositories(ctx context.Context) ([]model.Repository, error) {
-	return a.store.ListRepositories(ctx)
+	return a.store.ListRepositories(ctx, auth.UserID(ctx))
+}
+
+func (a *App) DeleteRepository(ctx context.Context, userID, repoID string) error {
+	if userID == "" || repoID == "" {
+		return ErrInvalid
+	}
+	return a.repositoryDelete(ctx, userID, repoID)
+}
+func (a *App) repositoryDelete(ctx context.Context, userID, repoID string) error {
+	store, ok := a.store.(interface {
+		DeleteRepository(context.Context, string, string) error
+	})
+	if !ok {
+		return errors.New("repository delete unavailable")
+	}
+	return store.DeleteRepository(ctx, userID, repoID)
 }
 func (a *App) ListIssuePlans(ctx context.Context, status string, limit, offset int) ([]model.IssuePlan, error) {
 	if status != "" && !validPlanStatus(status) {
@@ -49,116 +179,126 @@ func (a *App) ListIssuePlans(ctx context.Context, status string, limit, offset i
 	if limit < 1 || limit > 100 || offset < 0 {
 		return nil, ErrInvalid
 	}
-	return a.store.ListIssuePlans(ctx, status, limit, offset)
+	return a.store.ListIssuePlans(ctx, auth.UserID(ctx), status, limit, offset)
+}
+func (a *App) ListIssuePlansByProvider(ctx context.Context, providerName, status string, limit, offset int) ([]model.IssuePlan, error) {
+	if !validProvider(providerName) { return nil,ErrInvalid }
+	items,err:=a.ListIssuePlans(ctx,status,limit,offset);if err!=nil{return nil,err}
+	filtered:=make([]model.IssuePlan,0,len(items));for _,item:=range items {if item.Provider==providerName {filtered=append(filtered,item)}};return filtered,nil
 }
 func (a *App) GetIssuePlan(ctx context.Context, id string) (model.IssuePlan, error) {
 	if strings.TrimSpace(id) == "" {
 		return model.IssuePlan{}, ErrInvalid
 	}
-	return a.store.GetIssuePlan(ctx, id)
+	return a.store.GetIssuePlan(ctx, auth.UserID(ctx), id)
 }
+
+func (a *App) SaveWorkflowLayout(ctx context.Context, id string, expectedRevision int, tasks []model.Subtask) (model.IssuePlan, error) {
+	if strings.TrimSpace(id) == "" || expectedRevision < 0 || len(tasks) > 100 {
+		return model.IssuePlan{}, ErrInvalid
+	}
+	seenIDs := make(map[string]struct{}, len(tasks))
+	seenOrder := make(map[int]map[int]struct{})
+	for i := range tasks {
+		tasks[i].Title = strings.TrimSpace(tasks[i].Title)
+		tasks[i].Prompt = strings.TrimSpace(tasks[i].Prompt)
+		if tasks[i].Title == "" || tasks[i].ExecutionWave < 1 || tasks[i].ExecutionWave > 100 || tasks[i].SortOrder < 0 || tasks[i].SortOrder > 100 {
+			return model.IssuePlan{}, ErrInvalid
+		}
+		if tasks[i].ID != "" {
+			if _, exists := seenIDs[tasks[i].ID]; exists {
+				return model.IssuePlan{}, ErrInvalid
+			}
+			seenIDs[tasks[i].ID] = struct{}{}
+		}
+		if seenOrder[tasks[i].ExecutionWave] == nil {
+			seenOrder[tasks[i].ExecutionWave] = make(map[int]struct{})
+		}
+		if _, exists := seenOrder[tasks[i].ExecutionWave][tasks[i].SortOrder]; exists {
+			return model.IssuePlan{}, ErrInvalid
+		}
+		seenOrder[tasks[i].ExecutionWave][tasks[i].SortOrder] = struct{}{}
+	}
+	for _, positions := range seenOrder {
+		orders := make([]int, 0, len(positions))
+		for order := range positions {
+			orders = append(orders, order)
+		}
+		sort.Ints(orders)
+		for index, order := range orders {
+			if index != order {
+				return model.IssuePlan{}, ErrInvalid
+			}
+		}
+	}
+	maxWave := 0
+	for wave := range seenOrder {
+		if wave > maxWave {
+			maxWave = wave
+		}
+	}
+	if maxWave != len(seenOrder) {
+		return model.IssuePlan{}, ErrInvalid
+	}
+	plan, err := a.store.SaveWorkflowLayout(ctx, auth.UserID(ctx), id, expectedRevision, tasks)
+	if errors.Is(err, repository.ErrInvalid) {
+		return model.IssuePlan{}, ErrInvalid
+	}
+	return plan, err
+}
+
 func (a *App) InboxSummary(ctx context.Context) (model.InboxSummary, error) {
-	return a.store.InboxSummary(ctx)
+	return a.store.InboxSummary(ctx, auth.UserID(ctx))
 }
 func (a *App) RunsSummary(ctx context.Context) (model.RunsSummary, error) {
-	return a.store.RunsSummary(ctx, a.cfg.Policy.MaxConcurrentRuns)
+	return a.store.RunsSummary(ctx, auth.UserID(ctx), a.cfg.Policy.MaxConcurrentRuns)
 }
 
 func (a *App) Settings() model.Settings {
-	gitlabConfigured := validBaseURL(a.cfg.GitLab.BaseURL) && strings.TrimSpace(a.cfg.GitLab.AdminToken) != ""
 	llmConfigured := validBaseURL(a.cfg.LLM.BaseURL) && strings.TrimSpace(a.cfg.LLM.APIKey) != "" && strings.TrimSpace(a.cfg.LLM.DefaultModel) != ""
+	gitlabConfigured := a.providers["gitlab"] != nil && a.providers["gitlab"].Configured()
 	settings := model.Settings{
-		GitLab: model.GitLabSettings{Configured: gitlabConfigured},
+		Providers: []model.ProviderSettings{
+			{Provider: "gitlab", Name: "GitLab", Configured: gitlabConfigured, BaseURL: safeBaseURL(a.cfg.GitLab.BaseURL)},
+			{Provider: "github", Name: "GitHub", Configured: strings.TrimSpace(a.cfg.GitHub.ClientID) != "" && strings.TrimSpace(a.cfg.GitHub.ClientSecret) != "", BaseURL: a.cfg.GitHub.BaseURL},
+			{Provider: "gitee", Name: "Gitee", Configured: strings.TrimSpace(a.cfg.Gitee.ClientID) != "" && strings.TrimSpace(a.cfg.Gitee.ClientSecret) != "", BaseURL: a.cfg.Gitee.BaseURL},
+		},
 		LLM:    model.LLMSettings{Configured: llmConfigured},
 		Policy: model.PolicySettings{MaxConcurrentRuns: a.cfg.Policy.MaxConcurrentRuns, RunTimeoutSeconds: a.cfg.Policy.RunTimeoutSeconds, AutoRetryCount: a.cfg.Policy.AutoRetryCount},
 	}
-	if gitlabConfigured {
-		settings.GitLab.BaseURL = strings.TrimRight(a.cfg.GitLab.BaseURL, "/")
-	}
-	if validBaseURL(a.cfg.LLM.BaseURL) {
-		settings.LLM.BaseURL = strings.TrimRight(a.cfg.LLM.BaseURL, "/")
-	}
+	settings.LLM.BaseURL = safeBaseURL(a.cfg.LLM.BaseURL)
 	if strings.TrimSpace(a.cfg.LLM.DefaultModel) != "" {
 		settings.LLM.DefaultModel = a.cfg.LLM.DefaultModel
 	}
 	return settings
 }
 
-func (a *App) RegisterRepository(ctx context.Context, kind, projectPath, description string, techStack []string, agentImage string) (model.Repository, error) {
-	kind = strings.TrimSpace(kind)
-	projectPath = strings.Trim(strings.TrimSpace(projectPath), "/")
-	parsed, err := url.Parse("https://gitlab.invalid/" + projectPath)
-	if err != nil || projectPath == "" || strings.Contains(projectPath, "..") || strings.Contains(projectPath, "?") || strings.Contains(projectPath, "#") || parsed.Path == "/" || (kind != "issue" && kind != "business") {
-		return model.Repository{}, ErrInvalid
+func (a *App) SettingsForUser(ctx context.Context) (model.Settings,error) {
+	settings := a.Settings()
+	if auth.UserID(ctx) == "" {
+		return settings,nil
 	}
-	if kind == "issue" && (strings.TrimSpace(description) != "" || len(techStack) != 0 || strings.TrimSpace(agentImage) != "") { // issue repos do not use agent metadata
-		return model.Repository{}, ErrInvalid
-	}
-	if a.gitlab == nil || strings.TrimSpace(a.cfg.GitLab.AdminToken) == "" {
-		return model.Repository{}, ErrGitLabUnavailable
-	}
-	project, err := a.gitlab.GetProject(ctx, projectPath)
+	linked, err := a.store.ListCredentials(ctx, auth.UserID(ctx))
 	if err != nil {
-		if errors.Is(err, ErrGitLabNotFound) {
-			return model.Repository{}, ErrNotFound
+		return settings,err
+	}
+	for _, credential := range linked {
+		for i := range settings.Providers {
+			if settings.Providers[i].Provider == credential.Provider {
+				settings.Providers[i].Connected = true
+				settings.Providers[i].Account = credential.Account
+			}
 		}
-		return model.Repository{}, err
 	}
-	canonicalPath := strings.Trim(project.Path, "/")
-	if canonicalPath == "" {
-		canonicalPath = projectPath
-	}
-	if strings.Trim(project.WebURL, " ") == "" || project.ID <= 0 {
-		return model.Repository{}, ErrGitLabUnavailable
-	}
-	cloneURL := project.HTTPURLToRepo
-	if cloneURL == "" {
-		cloneURL = project.SSHURLToRepo
-	}
-	if techStack == nil {
-		techStack = []string{}
-	}
-	return a.store.CreateRepository(ctx, model.Repository{
-		ID: uuid.NewString(), Kind: kind, ProjectPath: canonicalPath, GitLabProjectID: project.ID,
-		Name: project.Name, WebURL: project.WebURL, CloneURL: cloneURL, DefaultBranch: project.DefaultBranch,
-		Description: strings.TrimSpace(description), TechStack: techStack, AgentImage: strings.TrimSpace(agentImage),
-	})
+	return settings,nil
 }
 
-func (a *App) ImportIssue(ctx context.Context, projectPath string, iid int) (model.IssuePlan, bool, error) {
-	projectPath = strings.Trim(strings.TrimSpace(projectPath), "/")
-	if projectPath == "" || iid <= 0 {
-		return model.IssuePlan{}, false, ErrInvalid
+func safeBaseURL(value string) string {
+	parsed, err := url.Parse(strings.TrimSpace(value))
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" || parsed.User != nil {
+		return ""
 	}
-	if a.gitlab == nil || strings.TrimSpace(a.cfg.GitLab.AdminToken) == "" {
-		return model.IssuePlan{}, false, ErrGitLabUnavailable
-	}
-	repos, err := a.store.ListRepositories(ctx)
-	if err != nil {
-		return model.IssuePlan{}, false, err
-	}
-	var issueRepo *model.Repository
-	for i := range repos {
-		if repos[i].Kind == "issue" && repos[i].ProjectPath == projectPath {
-			issueRepo = &repos[i]
-			break
-		}
-	}
-	if issueRepo == nil {
-		return model.IssuePlan{}, false, ErrNotFound
-	}
-	issue, err := a.gitlab.GetIssue(ctx, int(issueRepo.GitLabProjectID), iid)
-	if err != nil {
-		if errors.Is(err, ErrGitLabNotFound) {
-			return model.IssuePlan{}, false, ErrNotFound
-		}
-		return model.IssuePlan{}, false, err
-	}
-	return a.store.ImportIssue(ctx, model.IssuePlan{
-		ID: uuid.NewString(), ProjectPath: issueRepo.ProjectPath, IssueIID: issue.IID,
-		Title: issue.Title, Description: issue.Description, GitLabState: issue.State,
-		WebURL: issue.WebURL, Status: "DRAFT",
-	})
+	return strings.TrimRight(parsed.String(), "/")
 }
 
 func validPlanStatus(status string) bool {

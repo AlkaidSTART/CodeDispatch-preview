@@ -11,6 +11,7 @@ import (
 	"syscall"
 	"time"
 
+	"codedispatch-preview/internal/auth"
 	"codedispatch-preview/internal/config"
 	"codedispatch-preview/internal/repository"
 	"codedispatch-preview/internal/router"
@@ -22,6 +23,14 @@ import (
 func main() {
 	cfg := config.Load()
 	logger := newLogger(cfg.Server.Mode)
+	if cfg.Database.DSN == "" {
+		logger.Error("DATABASE_DSN is required")
+		os.Exit(1)
+	}
+	if _, err := auth.EncryptionKey(cfg.Auth.EncryptionKey); err != nil {
+		logger.Error("invalid token encryption key", "error", err)
+		os.Exit(1)
+	}
 	db, err := sql.Open("pgx", cfg.Database.DSN)
 	if err != nil {
 		logger.Error("open database", "error", err)
@@ -41,7 +50,7 @@ func main() {
 		logger.Error("migrate database", "error", err)
 		os.Exit(1)
 	}
-	store := repository.NewPostgres(db)
+	store := repository.NewPostgres(db, cfg.Auth.LegacyDataOwnerGitLabUserID)
 	gitlab := service.NewGitLabClient(cfg.GitLab.BaseURL, cfg.GitLab.AdminToken)
 	app := service.New(store, gitlab, cfg)
 

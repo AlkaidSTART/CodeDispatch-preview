@@ -7,11 +7,15 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
+	"time"
 
+	"codedispatch-preview/internal/auth"
 	"codedispatch-preview/internal/config"
 	"codedispatch-preview/internal/middleware"
 	"codedispatch-preview/internal/model"
+	"codedispatch-preview/internal/provider"
 	"codedispatch-preview/internal/router"
 	"codedispatch-preview/internal/service"
 	"codedispatch-preview/pkg/response"
@@ -23,6 +27,8 @@ func newTestRouter() http.Handler {
 			Mode:             "test",
 			CORSAllowOrigins: []string{"http://localhost:5173"},
 		},
+		GitLab: config.GitLabConfig{OAuthClientID: "test-client", OAuthClientSecret: "test-secret"},
+		Auth:   config.AuthConfig{EncryptionKey: "12345678901234567890123456789012", FrontendURL: "http://localhost:5173"},
 	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	return router.New(cfg, logger, service.New(testStore{}, nil, cfg))
@@ -30,25 +36,53 @@ func newTestRouter() http.Handler {
 
 type testStore struct{}
 
-func (testStore) ListRepositories(context.Context) ([]model.Repository, error) {
+func (testStore) ListRepositories(context.Context, string) ([]model.Repository, error) {
 	return []model.Repository{}, nil
 }
 func (testStore) CreateRepository(context.Context, model.Repository) (model.Repository, error) {
 	return model.Repository{}, nil
 }
-func (testStore) ListIssuePlans(context.Context, string, int, int) ([]model.IssuePlan, error) {
+func (testStore) ListIssuePlans(context.Context, string, string, int, int) ([]model.IssuePlan, error) {
 	return []model.IssuePlan{}, nil
 }
-func (testStore) GetIssuePlan(context.Context, string) (model.IssuePlan, error) {
+func (testStore) GetIssuePlan(context.Context, string, string) (model.IssuePlan, error) {
 	return model.IssuePlan{}, service.ErrNotFound
 }
 func (testStore) ImportIssue(context.Context, model.IssuePlan) (model.IssuePlan, bool, error) {
 	return model.IssuePlan{}, false, nil
 }
-func (testStore) InboxSummary(context.Context) (model.InboxSummary, error) {
+func (testStore) SaveWorkflowLayout(context.Context, string, string, int, []model.Subtask) (model.IssuePlan, error) {
+	return model.IssuePlan{}, service.ErrNotFound
+}
+func (testStore) ListCredentials(context.Context, string) ([]auth.Credential, error) {
+	return []auth.Credential{}, nil
+}
+func (testStore) SaveOAuthState(context.Context, string, string, string, string, time.Time) error {
+	return nil
+}
+func (testStore) ConsumeOAuthState(context.Context, string, string) (string, string, error) {
+	return "", "", auth.ErrInvalidState
+}
+func (testStore) UpsertUser(_ context.Context, identity provider.Identity) (auth.User, error) {
+	return auth.User{ID: identity.ID, GitLabUserID: identity.ID, Username: identity.Username, Email: identity.Email}, nil
+}
+func (testStore) SaveCredential(context.Context, string, string, provider.Identity, []byte, []byte, *time.Time) error {
+	return nil
+}
+func (testStore) CreateSession(context.Context, string, string, time.Time) error { return nil }
+func (testStore) UserBySession(context.Context, string) (auth.User, error) {
+	return auth.User{ID: "test-user", GitLabUserID: "test-user", Username: "Tester"}, nil
+}
+func (testStore) DeleteSession(context.Context, string) error              { return nil }
+func (testStore) DisconnectProvider(context.Context, string, string) error { return nil }
+func (testStore) GetCredential(context.Context, string, string) ([]byte, error) {
+	return nil, auth.ErrNotConfigured
+}
+func (testStore) DeleteRepository(context.Context, string, string) error { return nil }
+func (testStore) InboxSummary(context.Context, string) (model.InboxSummary, error) {
 	return model.InboxSummary{}, nil
 }
-func (testStore) RunsSummary(context.Context, int) (model.RunsSummary, error) {
+func (testStore) RunsSummary(context.Context, string, int) (model.RunsSummary, error) {
 	return model.RunsSummary{ActiveRuns: []model.ActiveRun{}}, nil
 }
 
@@ -88,5 +122,74 @@ func TestPing(t *testing.T) {
 	}
 	if got := rec.Header().Get(middleware.RequestIDHeader); got != "test-req-123" {
 		t.Fatalf("expected request id test-req-123, got %q", got)
+	}
+}
+
+func TestPageReadEndpoints(t *testing.T) {
+	r := newTestRouter()
+	for _, path := range []string{"/api/v1/inbox", "/api/v1/issues", "/api/v1/repos", "/api/v1/runs", "/api/v1/settings"} {
+		t.Run(path, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, path, nil)
+			req.AddCookie(&http.Cookie{Name: "codedispatch_session", Value: "test-session"})
+			rec := httptest.NewRecorder()
+			r.ServeHTTP(rec, req)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("GET %s status = %d body=%s", path, rec.Code, rec.Body.String())
+			}
+			var env response.Envelope
+			if err := json.Unmarshal(rec.Body.Bytes(), &env); err != nil {
+				t.Fatalf("decode envelope: %v", err)
+			}
+			if env.Code != 0 {
+				t.Fatalf("GET %s code = %d", path, env.Code)
+			}
+			if path == "/api/v1/settings" && (strings.Contains(rec.Body.String(), "GITLAB_ADMIN_TOKEN") || strings.Contains(rec.Body.String(), "DATABASE_DSN")) {
+				t.Fatalf("settings leaked secret configuration: %s", rec.Body.String())
+			}
+		})
+	}
+}
+
+func TestIssueAndRepositoryInputErrors(t *testing.T) {
+	r := newTestRouter()
+	for _, test := range []struct {
+		method, path, body string
+		want               int
+	}{
+		{http.MethodGet, "/api/v1/issues?status=UNKNOWN", "", http.StatusBadRequest},
+		{http.MethodGet, "/api/v1/issues?limit=101", "", http.StatusBadRequest},
+		{http.MethodGet, "/api/v1/issues/101", "", http.StatusNotFound},
+		{http.MethodPut, "/api/v1/issues/101/plan", `{"subtasks":[]}`, http.StatusBadRequest},
+		{http.MethodPut, "/api/v1/issues/101/plan", `{"expected_revision":0,"subtasks":[]}`, http.StatusNotFound},
+		{http.MethodPut, "/api/v1/issues/101/plan", `{"expected_revision":0,"subtasks":[{"title":"Task","execution_wave":0,"sort_order":0}]}`, http.StatusBadRequest},
+		{http.MethodPost, "/api/v1/issues/import", `{"project_path":"group/issues","iid":0}`, http.StatusBadRequest},
+		{http.MethodPost, "/api/v1/repos", `{"kind":"unknown","project_path":"group/repo"}`, http.StatusBadRequest},
+	} {
+		t.Run(test.method+" "+test.path, func(t *testing.T) {
+			req := httptest.NewRequest(test.method, test.path, strings.NewReader(test.body))
+			req.AddCookie(&http.Cookie{Name: "codedispatch_session", Value: "test-session"})
+			req.Header.Set("Origin", "http://localhost:5173")
+			if test.body != "" {
+				req.Header.Set("Content-Type", "application/json")
+			}
+			rec := httptest.NewRecorder()
+			r.ServeHTTP(rec, req)
+			if rec.Code != test.want {
+				t.Fatalf("status = %d, want %d; body=%s", rec.Code, test.want, rec.Body.String())
+			}
+		})
+	}
+}
+
+func TestMutatingRoutesRejectCrossOriginRequests(t *testing.T) {
+	r := newTestRouter()
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/issues/import", strings.NewReader(`{"provider":"github","project_path":"team/issues","iid":1}`))
+	req.AddCookie(&http.Cookie{Name: "codedispatch_session", Value: "test-session"})
+	req.Header.Set("Origin", "https://attacker.example")
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("cross-origin write status=%d, body=%s", rec.Code, rec.Body.String())
 	}
 }

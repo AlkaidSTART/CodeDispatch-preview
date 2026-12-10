@@ -1,8 +1,9 @@
-import { Link } from '@tanstack/react-router'
 import { CommandIcon, GitlabLogoSimpleIcon } from '@phosphor-icons/react'
 import { motion } from 'motion/react'
 
 export function LoginPage() {
+  const oauthFailed =
+    new URLSearchParams(window.location.search).get('oauth') === 'failed'
   return (
     <div className="flex min-h-screen w-full items-center justify-center bg-[#FAFAFA] px-6">
       <motion.div
@@ -19,17 +20,27 @@ export function LoginPage() {
             登录 CodeDispatch
           </h1>
           <p className="mt-1.5 text-[13px] text-neutral-500">
-            使用内部自建 GitLab 账号统一授权登录
+            GitLab 负责工作台身份；GitHub 与 Gitee 在登录后单独连接。
           </p>
         </div>
-
-        <Link
-          to="/inbox"
+        {oauthFailed ? (
+          <p
+            role="alert"
+            className="mb-4 rounded-lg bg-red-50 px-3 py-2 text-[12.5px] text-red-700"
+          >
+            GitLab OAuth 登录失败，请检查授权配置后重试。
+          </p>
+        ) : null}
+        <a
+          href="/api/v1/auth/gitlab/start"
           className="flex w-full items-center justify-center gap-2 rounded-xl bg-neutral-950 px-4 py-2.5 text-[13.5px] font-medium text-white shadow-[0_1px_2px_rgba(0,0,0,0.08)] transition-colors hover:bg-neutral-800"
         >
           <GitlabLogoSimpleIcon size={17} weight="fill" />
           <span>使用 GitLab OAuth2 登录</span>
-        </Link>
+        </a>
+        <p className="mt-4 text-center text-[11.5px] leading-relaxed text-neutral-400">
+          GitHub / Gitee 不会用于登录，可在「系统设置」中按个人账号授权。
+        </p>
       </motion.div>
     </div>
   )

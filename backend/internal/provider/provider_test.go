@@ -1,0 +1,129 @@
+package provider
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"testing"
+)
+
+func TestProviderParsesGitHubProjectAndIssue(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer personal-token" {
+			t.Errorf("authorization header=%q", r.Header.Get("Authorization"))
+		}
+		switch r.URL.Path {
+		case "/repos/owner/repo":
+			_, _ = w.Write([]byte(`{"id":987,"full_name":"owner/repo","name":"repo","html_url":"https://github.com/owner/repo","clone_url":"https://github.com/owner/repo.git","default_branch":"main"}`))
+		case "/repos/owner/repo/issues/17":
+			_, _ = w.Write([]byte(`{"number":17,"title":"Fix issue","body":"Details","state":"open","html_url":"https://github.com/owner/repo/issues/17"}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	client := NewTestClient("github", server.URL, "https://github.com", "id", "secret", server.Client())
+	project, err := client.GetProject(context.Background(), Token{AccessToken: "personal-token"}, "owner/repo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if project.ID != "987" || project.Path != "owner/repo" || project.DefaultBranch != "main" {
+		t.Fatalf("project=%+v", project)
+	}
+	issue, err := client.GetIssue(context.Background(), Token{AccessToken: "personal-token"}, "owner/repo", 17)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if issue.Number != 17 || issue.Body != "Details" || issue.WebURL != "https://github.com/owner/repo/issues/17" {
+		t.Fatalf("issue=%+v", issue)
+	}
+}
+func TestProviderEscapesPathSegments(t *testing.T) {
+	var calls int
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer server.Close()
+	client := NewTestClient("github", server.URL, "https://github.com", "id", "secret", server.Client())
+	_, err := client.GetProject(context.Background(), Token{AccessToken: "token"}, "owner/../private")
+	if err != ErrInvalid {
+		t.Fatalf("unsafe project path error=%v", err)
+	}
+	_, err = client.GetIssue(context.Background(), Token{AccessToken: "token"}, "owner/repo", 0)
+	if err != ErrInvalid {
+		t.Fatalf("invalid Issue number error=%v", err)
+	}
+	if calls != 0 {
+		t.Fatalf("unsafe paths made %d provider calls", calls)
+	}
+}
+func TestGitHubAuthorizationURLEncodesStateAndRedirect(t *testing.T) {
+	client := NewTestClient("github", "https://api.github.com", "https://github.com", "client id", "secret", http.DefaultClient)
+	target := client.AuthorizationURL("opaque-state", "https://service.test/api/v1/auth/github/callback")
+	if target != "https://github.com/login/oauth/authorize?client_id=client+id&redirect_uri=https%3A%2F%2Fservice.test%2Fapi%2Fv1%2Fauth%2Fgithub%2Fcallback&scope=repo+read%3Auser+user%3Aemail&state=opaque-state" {
+		t.Fatalf("authorization URL=%s", target)
+	}
+}
+
+func TestGiteeUsesAccessTokenQueryAndNormalizesIssue(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("access_token") != "personal token" {
+			t.Errorf("access_token=%q", r.URL.Query().Get("access_token"))
+		}
+		if r.URL.Path != "/repos/team/project/issues/9" {
+			t.Errorf("path=%s", r.URL.Path)
+		}
+		_, _ = w.Write([]byte(`{"number":9,"title":"Gitee issue","body":"Body","state":"open","html_url":"https://gitee.com/team/project/issues/9"}`))
+	}))
+	defer server.Close()
+	client := NewTestClient("gitee", server.URL, "https://gitee.com", "id", "secret", server.Client())
+	issue, err := client.GetIssue(context.Background(), Token{AccessToken: "personal token"}, "team/project", 9)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if issue.Number != 9 || issue.Title != "Gitee issue" || issue.WebURL != "https://gitee.com/team/project/issues/9" {
+		t.Fatalf("issue=%+v", issue)
+	}
+}
+
+func TestGitLabOAuthUsesBearerTokenAndReadScopes(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/oauth/token":
+			_ = r.ParseForm()
+			if r.Form.Get("code") != "one-time-code" {
+				t.Errorf("code=%q", r.Form.Get("code"))
+			}
+			_, _ = w.Write([]byte(`{"access_token":"user-oauth-token","token_type":"Bearer"}`))
+		case "/api/v4/user":
+			if r.Header.Get("Authorization") != "Bearer user-oauth-token" {
+				t.Errorf("authorization=%q", r.Header.Get("Authorization"))
+			}
+			_, _ = w.Write([]byte(`{"id":123,"username":"dev"}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	client := NewTestClient("gitlab", server.URL, server.URL, "client", "secret", server.Client())
+	authURL, err := url.Parse(client.AuthorizationURL("state", "http://localhost:5173/api/v1/auth/gitlab/callback"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if authURL.Query().Get("scope") != "read_user read_api read_repository" {
+		t.Fatalf("scope=%q", authURL.Query().Get("scope"))
+	}
+	token, err := client.ExchangeCode(context.Background(), "one-time-code", "http://localhost:5173/api/v1/auth/gitlab/callback")
+	if err != nil {
+		t.Fatal(err)
+	}
+	identity, err := client.CurrentUser(context.Background(), token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if identity.ID != "123" || identity.Username != "dev" {
+		t.Fatalf("identity=%+v", identity)
+	}
+}

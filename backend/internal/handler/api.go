@@ -7,9 +7,9 @@ import (
 	"strings"
 
 	"codedispatch-preview/internal/model"
+	"codedispatch-preview/internal/repository"
 	"codedispatch-preview/internal/service"
 	"codedispatch-preview/pkg/response"
-
 	"github.com/gin-gonic/gin"
 )
 
@@ -17,15 +17,21 @@ type APIHandler struct{ app *service.App }
 
 func NewAPIHandler(app *service.App) *APIHandler { return &APIHandler{app: app} }
 
+func legacyOwnershipError(c *gin.Context, err error) bool {
+	if !errors.Is(err, repository.ErrLegacyOwnership) { return false }
+	response.Error(c,http.StatusServiceUnavailable,http.StatusServiceUnavailable,"请配置 LEGACY_DATA_OWNER_GITLAB_USER_ID，并先使用对应 GitLab 账号登录以迁移旧数据")
+	return true
+}
+
 func (h *APIHandler) Inbox(c *gin.Context) {
 	data, err := h.app.InboxSummary(c.Request.Context())
 	if err != nil {
+		if legacyOwnershipError(c, err) { return }
 		response.InternalError(c, "读取待办数据失败")
 		return
 	}
 	response.OK(c, data)
 }
-
 func (h *APIHandler) ListIssues(c *gin.Context) {
 	limit, err := queryInt(c, "limit", 50)
 	if err != nil {
@@ -37,18 +43,20 @@ func (h *APIHandler) ListIssues(c *gin.Context) {
 		response.BadRequest(c, "offset 必须为非负整数")
 		return
 	}
-	items, err := h.app.ListIssuePlans(c.Request.Context(), strings.TrimSpace(c.Query("status")), limit, offset)
+	providerName:=strings.TrimSpace(c.Query("provider"))
+	var items []model.IssuePlan
+	if providerName!="" { items,err=h.app.ListIssuePlansByProvider(c.Request.Context(),providerName,strings.TrimSpace(c.Query("status")),limit,offset) } else { items,err=h.app.ListIssuePlans(c.Request.Context(),strings.TrimSpace(c.Query("status")),limit,offset) }
 	if errors.Is(err, service.ErrInvalid) {
 		response.BadRequest(c, "筛选状态、limit 或 offset 无效")
 		return
 	}
 	if err != nil {
+		if legacyOwnershipError(c, err) { return }
 		response.InternalError(c, "读取任务列表失败")
 		return
 	}
 	response.OK(c, gin.H{"items": items, "limit": limit, "offset": offset})
 }
-
 func (h *APIHandler) GetIssue(c *gin.Context) {
 	item, err := h.app.GetIssuePlan(c.Request.Context(), c.Param("issueId"))
 	if errors.Is(err, service.ErrNotFound) {
@@ -60,42 +68,53 @@ func (h *APIHandler) GetIssue(c *gin.Context) {
 		return
 	}
 	if err != nil {
+		if legacyOwnershipError(c, err) { return }
 		response.InternalError(c, "读取任务详情失败")
 		return
 	}
 	response.OK(c, item)
 }
 
-type importIssueRequest struct {
-	ProjectPath string `json:"project_path" binding:"required"`
-	IID         int    `json:"iid" binding:"required,gt=0"`
+type saveWorkflowLayoutRequest struct {
+	ExpectedRevision *int            `json:"expected_revision" binding:"required,gte=0"`
+	Subtasks         *[]workflowTask `json:"subtasks" binding:"required"`
+}
+type workflowTask struct {
+	ID            string `json:"id"`
+	Title         string `json:"title" binding:"required"`
+	Prompt        string `json:"prompt"`
+	RepositoryID  string `json:"repository_id"`
+	ExecutionWave int    `json:"execution_wave" binding:"required,min=1,max=100"`
+	SortOrder     int    `json:"sort_order" binding:"min=0,max=100"`
 }
 
-func (h *APIHandler) ImportIssue(c *gin.Context) {
-	var req importIssueRequest
+func (h *APIHandler) SaveWorkflowLayout(c *gin.Context) {
+	var req saveWorkflowLayoutRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		response.BadRequest(c, "project_path 和正整数 iid 为必填项")
+		response.BadRequest(c, "expected_revision 和有效 subtasks 为必填项")
 		return
 	}
-	item, created, err := h.app.ImportIssue(c.Request.Context(), req.ProjectPath, req.IID)
-	if errors.Is(err, service.ErrInvalid) {
-		response.BadRequest(c, "project_path 或 iid 无效")
-		return
+	tasks := make([]model.Subtask, len(*req.Subtasks))
+	for i, task := range *req.Subtasks {
+		tasks[i] = model.Subtask{ID: task.ID, Title: task.Title, Prompt: task.Prompt, RepositoryID: task.RepositoryID, ExecutionWave: task.ExecutionWave, SortOrder: task.SortOrder}
 	}
+	item, err := h.app.SaveWorkflowLayout(c.Request.Context(), c.Param("issueId"), *req.ExpectedRevision, tasks)
+	if legacyOwnershipError(c,err){return}
 	if errors.Is(err, service.ErrNotFound) {
-		response.Error(c, http.StatusNotFound, http.StatusNotFound, "Issue 仓库或 GitLab Issue 不存在")
+		response.Error(c, http.StatusNotFound, http.StatusNotFound, "任务不存在")
 		return
 	}
-	if errors.Is(err, service.ErrGitLabUnavailable) {
-		response.Error(c, http.StatusBadGateway, http.StatusBadGateway, "GitLab 暂不可用或未配置")
+	if errors.Is(err, service.ErrInvalid) {
+		response.BadRequest(c, "拆分计划内容无效")
+		return
+	}
+	if errors.Is(err, service.ErrConflict) {
+		response.Error(c, http.StatusConflict, http.StatusConflict, "计划已变更或当前状态不可编辑，请刷新后重试")
 		return
 	}
 	if err != nil {
-		response.InternalError(c, "导入 Issue 失败")
-		return
-	}
-	if created {
-		response.Created(c, item)
+		if legacyOwnershipError(c, err) { return }
+		response.InternalError(c, "保存拆分计划失败")
 		return
 	}
 	response.OK(c, item)
@@ -104,61 +123,30 @@ func (h *APIHandler) ImportIssue(c *gin.Context) {
 func (h *APIHandler) ListRepositories(c *gin.Context) {
 	items, err := h.app.ListRepositories(c.Request.Context())
 	if err != nil {
+		if legacyOwnershipError(c, err) { return }
 		response.InternalError(c, "读取仓库列表失败")
 		return
 	}
 	response.OK(c, gin.H{"items": items})
 }
-
-type registerRepositoryRequest struct {
-	Kind        string   `json:"kind" binding:"required,oneof=issue business"`
-	ProjectPath string   `json:"project_path" binding:"required"`
-	Description string   `json:"description"`
-	TechStack   []string `json:"tech_stack"`
-	AgentImage  string   `json:"agent_image"`
-}
-
-func (h *APIHandler) RegisterRepository(c *gin.Context) {
-	var req registerRepositoryRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		response.BadRequest(c, "kind 必须为 issue 或 business，且 project_path 必填")
-		return
-	}
-	repo, err := h.app.RegisterRepository(c.Request.Context(), req.Kind, req.ProjectPath, req.Description, req.TechStack, req.AgentImage)
-	if errors.Is(err, service.ErrInvalid) {
-		response.BadRequest(c, "仓库登记参数无效")
-		return
-	}
-	if errors.Is(err, service.ErrConflict) {
-		response.Error(c, http.StatusConflict, http.StatusConflict, "该 GitLab 项目已登记")
-		return
-	}
-	if errors.Is(err, service.ErrNotFound) {
-		response.Error(c, http.StatusNotFound, http.StatusNotFound, "GitLab 项目不存在")
-		return
-	}
-	if errors.Is(err, service.ErrGitLabUnavailable) {
-		response.Error(c, http.StatusBadGateway, http.StatusBadGateway, "GitLab 暂不可用或未配置")
-		return
-	}
-	if err != nil {
-		response.InternalError(c, "登记仓库失败")
-		return
-	}
-	response.Created(c, repo)
-}
-
 func (h *APIHandler) Runs(c *gin.Context) {
 	data, err := h.app.RunsSummary(c.Request.Context())
 	if err != nil {
+		if legacyOwnershipError(c, err) { return }
 		response.InternalError(c, "读取执行状态失败")
 		return
 	}
 	response.OK(c, data)
 }
-
-func (h *APIHandler) Settings(c *gin.Context) { response.OK(c, h.app.Settings()) }
-
+func (h *APIHandler) Settings(c *gin.Context) {
+	settings, err := h.app.SettingsForUser(c.Request.Context())
+	if err != nil {
+		if legacyOwnershipError(c, err) { return }
+		response.InternalError(c, "读取平台设置失败")
+		return
+	}
+	response.OK(c, settings)
+}
 func queryInt(c *gin.Context, key string, fallback int) (int, error) {
 	value := c.Query(key)
 	if value == "" {
@@ -177,4 +165,3 @@ func queryInt(c *gin.Context, key string, fallback int) (int, error) {
 	return n, nil
 }
 
-var _ = model.IssuePlan{}

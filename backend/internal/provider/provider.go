@@ -1,0 +1,302 @@
+package provider
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+
+	"codedispatch-preview/internal/config"
+)
+
+var ErrNotFound = errors.New("provider resource not found")
+var ErrUnavailable = errors.New("provider unavailable")
+var ErrInvalid = errors.New("unsupported provider")
+
+type Identity struct{ ID, Username, Email string }
+type Token struct {
+	AccessToken, RefreshToken string
+	ExpiresAt                 *time.Time
+}
+type Project struct{ ID, Path, Name, WebURL, CloneURL, DefaultBranch, Description string }
+type Issue struct {
+	Number                     int
+	Title, Body, State, WebURL string
+}
+
+type Client interface {
+	Name() string
+	Configured() bool
+	AuthorizationURL(state, redirectURI string) string
+	ExchangeCode(context.Context, string, string) (Token, error)
+	CurrentUser(context.Context, Token) (Identity, error)
+	GetProject(context.Context, Token, string) (Project, error)
+	GetIssue(context.Context, Token, string, int) (Issue, error)
+}
+
+type client struct {
+	name, clientID, clientSecret, baseURL, oauthBase string
+	http                                             *http.Client
+}
+
+func NewGitLab(cfg config.GitLabConfig, clientID, clientSecret string) Client {
+	return &client{name: "gitlab", clientID: clientID, clientSecret: clientSecret, baseURL: strings.TrimRight(cfg.BaseURL, "/"), oauthBase: strings.TrimRight(cfg.BaseURL, "/"), http: &http.Client{Timeout: 12 * time.Second}}
+}
+func NewGitHub(cfg config.OAuthProviderConfig) Client {
+	return &client{name: "github", clientID: cfg.ClientID, clientSecret: cfg.ClientSecret, baseURL: "https://api.github.com", oauthBase: "https://github.com", http: &http.Client{Timeout: 12 * time.Second}}
+}
+func NewGitee(cfg config.OAuthProviderConfig) Client {
+	return &client{name: "gitee", clientID: cfg.ClientID, clientSecret: cfg.ClientSecret, baseURL: strings.TrimRight(cfg.BaseURL, "/"), oauthBase: "https://gitee.com", http: &http.Client{Timeout: 12 * time.Second}}
+}
+
+func (c *client) Name() string { return c.name }
+func (c *client) AuthorizationURL(state, redirectURI string) string {
+	endpoint := c.oauthBase + "/oauth/authorize"
+	if c.name == "github" {
+		endpoint = c.oauthBase + "/login/oauth/authorize"
+	}
+	q := url.Values{"client_id": {c.clientID}, "redirect_uri": {redirectURI}, "state": {state}}
+	if c.name == "gitlab" {
+		q.Set("response_type", "code")
+		q.Set("scope", "read_user read_api read_repository")
+	} else if c.name == "github" {
+		q.Set("scope", "repo read:user user:email")
+	} else {
+		q.Set("scope", "user_info projects issues pull_requests")
+	}
+	return endpoint + "?" + q.Encode()
+}
+func (c *client) ExchangeCode(ctx context.Context, code, redirectURI string) (Token, error) {
+	endpoint := c.oauthBase + "/oauth/token"
+	if c.name == "github" {
+		endpoint = c.oauthBase + "/login/oauth/access_token"
+	}
+	values := url.Values{"client_id": {c.clientID}, "client_secret": {c.clientSecret}, "code": {code}, "redirect_uri": {redirectURI}, "grant_type": {"authorization_code"}}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(values.Encode()))
+	if err != nil {
+		return Token{}, ErrUnavailable
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Accept", "application/json")
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return Token{}, ErrUnavailable
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		return Token{}, ErrUnavailable
+	}
+	var payload struct {
+		AccessToken  string `json:"access_token"`
+		RefreshToken string `json:"refresh_token"`
+		ExpiresIn    int    `json:"expires_in"`
+		Error        string `json:"error"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil || payload.AccessToken == "" {
+		return Token{}, ErrUnavailable
+	}
+	var expires *time.Time
+	if payload.ExpiresIn > 0 {
+		t := time.Now().Add(time.Duration(payload.ExpiresIn) * time.Second)
+		expires = &t
+	}
+	return Token{AccessToken: payload.AccessToken, RefreshToken: payload.RefreshToken, ExpiresAt: expires}, nil
+}
+func (c *client) CurrentUser(ctx context.Context, token Token) (Identity, error) {
+	path := "/user"
+	if c.name == "gitlab" {
+		path = "/api/v4/user"
+	} else if c.name == "gitee" {
+		path = "/user"
+	}
+	var raw struct {
+		ID       json.RawMessage `json:"id"`
+		Username string          `json:"username"`
+		Login    string          `json:"login"`
+		Name     string          `json:"name"`
+		Email    string          `json:"email"`
+	}
+	if err := c.get(ctx, token, path, &raw); err != nil {
+		return Identity{}, err
+	}
+	var id string
+	if json.Unmarshal(raw.ID, &id) != nil {
+		_ = json.Unmarshal(raw.ID, &id)
+	}
+	if id == "" {
+		var n int64
+		_ = json.Unmarshal(raw.ID, &n)
+		id = fmt.Sprint(n)
+	}
+	username := raw.Username
+	if username == "" {
+		username = raw.Login
+	}
+	if username == "" {
+		username = raw.Name
+	}
+	if id == "" || username == "" {
+		return Identity{}, ErrUnavailable
+	}
+	return Identity{ID: id, Username: username, Email: raw.Email}, nil
+}
+func (c *client) GetProject(ctx context.Context, token Token, path string) (Project, error) {
+	if !validProjectPath(path) {
+		return Project{}, ErrInvalid
+	}
+	var raw struct {
+		ID            json.RawMessage `json:"id"`
+		Path          string          `json:"path_with_namespace"`
+		FullName      string          `json:"full_name"`
+		Name          string          `json:"name"`
+		WebURL        string          `json:"web_url"`
+		HTMLURL       string          `json:"html_url"`
+		CloneURL      string          `json:"http_url_to_repo"`
+		CloneHTTPS    string          `json:"clone_url"`
+		DefaultBranch string          `json:"default_branch"`
+		Description   string          `json:"description"`
+	}
+	endpoint := "/repos/" + escapePath(path)
+	if c.name == "gitlab" {
+		endpoint = "/api/v4/projects/" + url.PathEscape(path)
+	} else if c.name == "gitee" {
+		endpoint = "/repos/" + escapePath(path)
+	}
+	if err := c.get(ctx, token, endpoint, &raw); err != nil {
+		return Project{}, err
+	}
+	var id string
+	if json.Unmarshal(raw.ID, &id) != nil {
+		var n int64
+		_ = json.Unmarshal(raw.ID, &n)
+		id = fmt.Sprint(n)
+	}
+	if raw.Path == "" {
+		raw.Path = raw.FullName
+	}
+	if raw.WebURL == "" {
+		raw.WebURL = raw.HTMLURL
+	}
+	if raw.CloneURL == "" {
+		raw.CloneURL = raw.CloneHTTPS
+	}
+	if id == "" || raw.Path == "" || raw.WebURL == "" {
+		return Project{}, ErrUnavailable
+	}
+	return Project{ID: id, Path: raw.Path, Name: raw.Name, WebURL: raw.WebURL, CloneURL: raw.CloneURL, DefaultBranch: raw.DefaultBranch, Description: raw.Description}, nil
+}
+func (c *client) GetIssue(ctx context.Context, token Token, path string, number int) (Issue, error) {
+	if !validProjectPath(path) || number < 1 {
+		return Issue{}, ErrInvalid
+	}
+	var raw struct {
+		Number      int    `json:"number"`
+		IID         int    `json:"iid"`
+		Title       string `json:"title"`
+		Body        string `json:"body"`
+		Description string `json:"description"`
+		State       string `json:"state"`
+		WebURL      string `json:"web_url"`
+		HTMLURL     string `json:"html_url"`
+	}
+	endpoint := fmt.Sprintf("/repos/%s/issues/%d", escapePath(path), number)
+	if c.name == "gitlab" {
+		endpoint = fmt.Sprintf("/api/v4/projects/%s/issues/%d", url.PathEscape(path), number)
+	} else if c.name == "gitee" {
+		endpoint = fmt.Sprintf("/repos/%s/issues/%d", escapePath(path), number)
+	}
+	if err := c.get(ctx, token, endpoint, &raw); err != nil {
+		return Issue{}, err
+	}
+	if raw.Number == 0 {
+		raw.Number = raw.IID
+	}
+	if raw.Body == "" {
+		raw.Body = raw.Description
+	}
+	if raw.WebURL == "" {
+		raw.WebURL = raw.HTMLURL
+	}
+	return Issue{Number: raw.Number, Title: raw.Title, Body: raw.Body, State: raw.State, WebURL: raw.WebURL}, nil
+}
+
+func escapePath(path string) string {
+	parts := strings.Split(path, "/")
+	for i := range parts {
+		parts[i] = url.PathEscape(parts[i])
+	}
+	return strings.Join(parts, "/")
+}
+
+func validProjectPath(path string) bool {
+	if path == "" || strings.ContainsAny(path, "?#\\") {
+		return false
+	}
+	for _, part := range strings.Split(path, "/") {
+		if part == "" || part == "." || part == ".." {
+			return false
+		}
+	}
+	return true
+}
+func (c *client) get(ctx context.Context, token Token, path string, target any) error {
+	base, err := url.Parse(c.baseURL)
+	validScheme := base != nil && (base.Scheme == "https" || (c.name == "gitlab" && base.Scheme == "http"))
+	if err != nil || !validScheme || base.Host == "" || base.User != nil || base.RawQuery != "" || base.Fragment != "" {
+		return ErrUnavailable
+	}
+	endpoint := strings.TrimRight(c.baseURL, "/") + path
+	if c.name == "gitee" {
+		parsed, parseErr := url.Parse(endpoint)
+		if parseErr != nil {
+			return ErrUnavailable
+		}
+		query := parsed.Query()
+		query.Set("access_token", token.AccessToken)
+		parsed.RawQuery = query.Encode()
+		endpoint = parsed.String()
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return ErrUnavailable
+	}
+	if c.name == "gitlab" || c.name == "github" {
+		req.Header.Set("Authorization", "Bearer "+token.AccessToken)
+	}
+	if (c.name == "gitlab" || c.name == "github") && token.AccessToken == "" {
+		return ErrUnavailable
+	}
+	if c.name == "github" {
+		req.Header.Set("Accept", "application/vnd.github+json")
+		req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return ErrUnavailable
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound {
+		return ErrNotFound
+	}
+	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		_, _ = io.Copy(io.Discard, resp.Body)
+		return ErrUnavailable
+	}
+	if err := json.NewDecoder(resp.Body).Decode(target); err != nil {
+		return ErrUnavailable
+	}
+	return nil
+}
+
+func (c *client) Configured() bool {
+	parsed, err := url.Parse(c.baseURL)
+	return c.clientID != "" && c.clientSecret != "" && err == nil && (parsed.Scheme == "http" || parsed.Scheme == "https") && parsed.Host != "" && parsed.User == nil && parsed.RawQuery == "" && parsed.Fragment == ""
+}
+func newTestClient(name, baseURL, oauthBase, clientID, clientSecret string, httpClient *http.Client) Client {
+	return &client{name: name, baseURL: strings.TrimRight(baseURL, "/"), oauthBase: strings.TrimRight(oauthBase, "/"), clientID: clientID, clientSecret: clientSecret, http: httpClient}
+}

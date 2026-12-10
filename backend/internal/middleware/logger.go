@@ -14,7 +14,6 @@ func Logger(logger *slog.Logger) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		start := time.Now()
 		path := c.Request.URL.Path
-		query := c.Request.URL.RawQuery
 
 		c.Next()
 
@@ -29,9 +28,6 @@ func Logger(logger *slog.Logger) gin.HandlerFunc {
 			"latency_ms", float64(latency.Microseconds()) / 1000.0,
 			"client_ip", c.ClientIP(),
 			"request_id", reqID,
-		}
-		if query != "" {
-			attrs = append(attrs, "query", query)
 		}
 		if len(c.Errors) > 0 {
 			attrs = append(attrs, "errors", c.Errors.String())

@@ -3,32 +3,38 @@ package model
 import "time"
 
 type Repository struct {
-	ID              string    `json:"id"`
-	Kind            string    `json:"kind"`
-	ProjectPath     string    `json:"project_path"`
-	Name            string    `json:"name"`
-	WebURL          string    `json:"web_url"`
-	CloneURL        string    `json:"clone_url"`
-	DefaultBranch   string    `json:"default_branch"`
-	Description     string    `json:"description"`
-	TechStack       []string  `json:"tech_stack"`
-	AgentImage      string    `json:"agent_image"`
-	GitLabProjectID int64     `json:"gitlab_project_id"`
-	CreatedAt       time.Time `json:"created_at"`
+	ID                string    `json:"id"`
+	OwnerID           string    `json:"-"`
+	Kind              string    `json:"kind"`
+	Provider          string    `json:"provider"`
+	ProjectPath       string    `json:"project_path"`
+	ProviderProjectID string    `json:"provider_project_id"`
+	Name              string    `json:"name"`
+	WebURL            string    `json:"web_url"`
+	CloneURL          string    `json:"clone_url"`
+	DefaultBranch     string    `json:"default_branch"`
+	Description       string    `json:"description"`
+	TechStack         []string  `json:"tech_stack"`
+	AgentImage        string    `json:"agent_image"`
+	CreatedAt         time.Time `json:"created_at"`
 }
 
 type IssuePlan struct {
-	ID          string    `json:"id"`
-	ProjectPath string    `json:"project_path"`
-	IssueIID    int       `json:"issue_iid"`
-	Title       string    `json:"title"`
-	Description string    `json:"description"`
-	GitLabState string    `json:"gitlab_state"`
-	WebURL      string    `json:"web_url"`
-	Status      string    `json:"status"`
-	CreatedAt   time.Time `json:"created_at"`
-	UpdatedAt   time.Time `json:"updated_at"`
-	Subtasks    []Subtask `json:"subtasks,omitempty"`
+	ID                string    `json:"id"`
+	OwnerID           string    `json:"-"`
+	Provider          string    `json:"provider"`
+	ProjectPath       string    `json:"project_path"`
+	ProviderProjectID string    `json:"provider_project_id"`
+	IssueIID          int       `json:"issue_iid"`
+	Title             string    `json:"title"`
+	Description       string    `json:"description"`
+	GitLabState       string    `json:"state"`
+	WebURL            string    `json:"web_url"`
+	Status            string    `json:"status"`
+	WorkflowRevision  int       `json:"workflow_revision"`
+	CreatedAt         time.Time `json:"created_at"`
+	UpdatedAt         time.Time `json:"updated_at"`
+	Subtasks          []Subtask `json:"subtasks,omitempty"`
 }
 
 type Subtask struct {
@@ -38,6 +44,8 @@ type Subtask struct {
 	Prompt         string    `json:"prompt"`
 	RepositoryID   string    `json:"repository_id"`
 	RepositoryName string    `json:"repository_name"`
+	ExecutionWave  int       `json:"execution_wave"`
+	SortOrder      int       `json:"sort_order"`
 	Status         string    `json:"status"`
 	MRURL          string    `json:"mr_url,omitempty"`
 	PipelineURL    string    `json:"pipeline_url,omitempty"`
@@ -67,9 +75,18 @@ type RunsSummary struct {
 }
 
 type Settings struct {
-	GitLab GitLabSettings `json:"gitlab"`
-	LLM    LLMSettings    `json:"llm"`
-	Policy PolicySettings `json:"policy"`
+	Providers []ProviderSettings `json:"providers"`
+	LLM       LLMSettings        `json:"llm"`
+	Policy    PolicySettings     `json:"policy"`
+}
+
+type ProviderSettings struct {
+	Provider   string `json:"provider"`
+	Name       string `json:"name"`
+	Configured bool   `json:"configured"`
+	Connected  bool   `json:"connected"`
+	BaseURL    string `json:"base_url,omitempty"`
+	Account    string `json:"account,omitempty"`
 }
 
 type GitLabSettings struct {
