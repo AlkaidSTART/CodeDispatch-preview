@@ -40,6 +40,12 @@ test('redirects / to /inbox and renders all 5 sidebar navigation items', async (
     'aria-current',
     'page',
   )
+
+  const brandLogos = screen.getAllByRole('img', { name: 'CodeDispatch' })
+  expect(brandLogos.length).toBeGreaterThanOrEqual(1)
+  for (const logo of brandLogos) {
+    expect(logo).toHaveAttribute('src', '/logo.webp')
+  }
 })
 
 test('navigates across all sidebar routes and updates active state', async () => {
@@ -135,6 +141,10 @@ test('renders standalone login route without the sidebar', async () => {
   expect(
     await screen.findByRole('heading', { name: '登录 CodeDispatch' }),
   ).toBeInTheDocument()
+  expect(screen.getByRole('img', { name: 'CodeDispatch' })).toHaveAttribute(
+    'src',
+    '/logo.webp',
+  )
   expect(
     screen.queryByRole('navigation', { name: '主导航' }),
   ).not.toBeInTheDocument()

@@ -21,7 +21,14 @@ export function AppShell() {
           >
             <ListIcon size={18} weight="regular" />
           </button>
-          <span className="text-[13.5px] font-semibold tracking-tight text-neutral-950">
+          <span className="flex items-center gap-2 text-[13.5px] font-semibold tracking-tight text-neutral-950">
+            <span className="flex h-6 w-6 shrink-0 items-center justify-center overflow-hidden rounded-md border border-neutral-200/90 bg-white shadow-[0_1px_2px_rgba(0,0,0,0.04)]">
+              <img
+                src="/logo.webp"
+                alt="CodeDispatch"
+                className="h-5 w-5 object-contain"
+              />
+            </span>
             CodeDispatch
           </span>
           <span className="w-8" />

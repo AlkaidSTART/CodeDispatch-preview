@@ -1,4 +1,4 @@
-import { CommandIcon, GitlabLogoSimpleIcon } from '@phosphor-icons/react'
+import { GitlabLogoSimpleIcon } from '@phosphor-icons/react'
 import { motion } from 'motion/react'
 
 export function LoginPage() {
@@ -13,8 +13,12 @@ export function LoginPage() {
         className="w-full max-w-sm rounded-2xl border border-neutral-200/85 bg-white p-8 shadow-[0_8px_30px_rgba(0,0,0,0.03)]"
       >
         <div className="mb-7 flex flex-col items-center text-center">
-          <span className="mb-4 flex h-11 w-11 items-center justify-center rounded-xl border border-neutral-200/90 bg-[#FAFAFA] text-neutral-900">
-            <CommandIcon size={20} weight="bold" />
+          <span className="mb-4 flex h-11 w-11 items-center justify-center overflow-hidden rounded-xl border border-neutral-200/90 bg-white shadow-[0_1px_2px_rgba(0,0,0,0.04)]">
+            <img
+              src="/logo.webp"
+              alt="CodeDispatch"
+              className="h-9 w-9 object-contain"
+            />
           </span>
           <h1 className="text-[18px] font-semibold tracking-tight text-neutral-950">
             登录 CodeDispatch

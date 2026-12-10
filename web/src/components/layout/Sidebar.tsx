@@ -1,10 +1,5 @@
 import { Link, useRouterState } from '@tanstack/react-router'
-import {
-  CommandIcon,
-  SidebarSimpleIcon,
-  SignOutIcon,
-  XIcon,
-} from '@phosphor-icons/react'
+import { SidebarSimpleIcon, SignOutIcon, XIcon } from '@phosphor-icons/react'
 import { AnimatePresence, motion } from 'motion/react'
 import { SIDEBAR_SECTIONS } from '../../config/navigation'
 import { useUiStore } from '../../stores/uiStore'
@@ -45,8 +40,12 @@ function SidebarContent({
           onClick={onNavigate}
           className="group flex min-w-0 items-center gap-2.5 rounded-lg px-1.5 py-1 text-neutral-950 transition-colors hover:bg-neutral-200/45"
         >
-          <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-neutral-200/90 bg-white text-neutral-900 shadow-[0_1px_2px_rgba(0,0,0,0.04)]">
-            <CommandIcon size={15} weight="bold" />
+          <span className="flex h-7 w-7 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-neutral-200/90 bg-white shadow-[0_1px_2px_rgba(0,0,0,0.04)]">
+            <img
+              src="/logo.webp"
+              alt="CodeDispatch"
+              className="h-6 w-6 object-contain"
+            />
           </span>
           {!collapsed ? (
             <div className="flex min-w-0 flex-col leading-none">
