@@ -40,6 +40,7 @@ type memoryStore struct {
 	imported     map[string]string
 	states       map[string]storedOAuthState
 	users        map[string]auth.User
+	passwords    map[string]string
 	sessions     map[string]string
 	credentials  map[string]storedCredential
 }
@@ -161,10 +162,25 @@ func (s *memoryStore) ConsumeOAuthState(_ context.Context, stateHash, providerNa
 	}
 	return state.userID, state.purpose, nil
 }
-func (s *memoryStore) UpsertUser(_ context.Context, identity provider.Identity) (auth.User, error) {
-	user := auth.User{ID: identity.ID, GitLabUserID: identity.ID, Username: identity.Username, Email: identity.Email}
+func (s *memoryStore) CreateUser(_ context.Context, id, username, passwordHash string) (auth.User, error) {
+	for _, user := range s.users {
+		if strings.EqualFold(user.Username, username) {
+			return auth.User{}, auth.ErrUsernameTaken
+		}
+	}
+	user := auth.User{ID: id, Username: strings.ToLower(strings.TrimSpace(username))}
 	s.users[user.ID] = user
+	s.passwords[user.ID] = passwordHash
 	return user, nil
+}
+
+func (s *memoryStore) UserCredentialsByUsername(_ context.Context, username string) (auth.User, string, error) {
+	for _, user := range s.users {
+		if strings.EqualFold(user.Username, username) {
+			return user, s.passwords[user.ID], nil
+		}
+	}
+	return auth.User{}, "", auth.ErrInvalidCredentials
 }
 func (s *memoryStore) SaveCredential(_ context.Context, userID, providerName string, identity provider.Identity, access, _ []byte, _ *time.Time) error {
 	s.credentials[userID+"|"+providerName] = storedCredential{providerUserID: identity.ID, account: identity.Username, access: append([]byte(nil), access...)}
@@ -200,7 +216,7 @@ func configuredApp(t *testing.T, baseURL string) (*App, *memoryStore) {
 }
 
 func newMemoryStore() *memoryStore {
-	return &memoryStore{plans: map[string]model.IssuePlan{}, imported: map[string]string{}, states: map[string]storedOAuthState{}, users: map[string]auth.User{}, sessions: map[string]string{}, credentials: map[string]storedCredential{}}
+	return &memoryStore{plans: map[string]model.IssuePlan{}, imported: map[string]string{}, states: map[string]storedOAuthState{}, users: map[string]auth.User{}, passwords: map[string]string{}, sessions: map[string]string{}, credentials: map[string]storedCredential{}}
 }
 
 func encryptTestToken(t *testing.T, value string) []byte {

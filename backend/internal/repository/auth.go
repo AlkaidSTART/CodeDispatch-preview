@@ -29,10 +29,26 @@ func (p *Postgres) ConsumeOAuthState(ctx context.Context, hash, providerName str
 	return userID.String, purpose, err
 }
 
-func (p *Postgres) UpsertUser(ctx context.Context, identity provider.Identity) (auth.User, error) {
+func (p *Postgres) CreateUser(ctx context.Context, id, username, passwordHash string) (auth.User, error) {
 	var user auth.User
-	err := p.db.QueryRowContext(ctx, `INSERT INTO users(id,gitlab_user_id,username,email) VALUES($1,$2,$3,$4) ON CONFLICT(gitlab_user_id) DO UPDATE SET username=EXCLUDED.username,email=EXCLUDED.email RETURNING id,gitlab_user_id,username,email`, identity.ID, identity.ID, identity.Username, identity.Email).Scan(&user.ID, &user.GitLabUserID, &user.Username, &user.Email)
-	return user, err
+	err := p.db.QueryRowContext(ctx, `INSERT INTO users(id,username,password_hash) VALUES($1,$2,$3) RETURNING id,username`, id, username, passwordHash).Scan(&user.ID, &user.Username)
+	if err != nil {
+		if isUniqueViolation(err) {
+			return auth.User{}, auth.ErrUsernameTaken
+		}
+		return auth.User{}, err
+	}
+	return user, nil
+}
+
+func (p *Postgres) UserCredentialsByUsername(ctx context.Context, username string) (auth.User, string, error) {
+	var user auth.User
+	var passwordHash string
+	err := p.db.QueryRowContext(ctx, `SELECT id,username,password_hash FROM users WHERE LOWER(username)=LOWER($1)`, username).Scan(&user.ID, &user.Username, &passwordHash)
+	if errors.Is(err, sql.ErrNoRows) {
+		return auth.User{}, "", auth.ErrInvalidCredentials
+	}
+	return user, passwordHash, err
 }
 
 func (p *Postgres) SaveCredential(ctx context.Context, userID, providerName string, identity provider.Identity, access, refresh []byte, expires *time.Time) error {
@@ -47,7 +63,7 @@ func (p *Postgres) CreateSession(ctx context.Context, hash, userID string, expir
 
 func (p *Postgres) UserBySession(ctx context.Context, hash string) (auth.User, error) {
 	var user auth.User
-	err := p.db.QueryRowContext(ctx, `SELECT u.id,u.gitlab_user_id,u.username,u.email FROM user_sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=$1 AND s.expires_at>NOW()`, hash).Scan(&user.ID, &user.GitLabUserID, &user.Username, &user.Email)
+	err := p.db.QueryRowContext(ctx, `SELECT u.id,u.username FROM user_sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=$1 AND s.expires_at>NOW()`, hash).Scan(&user.ID, &user.Username)
 	if errors.Is(err, sql.ErrNoRows) {
 		return auth.User{}, auth.ErrInvalidSession
 	}

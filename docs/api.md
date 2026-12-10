@@ -6,17 +6,33 @@ All endpoints return the standard envelope:
 {"code":0,"message":"ok","data":{},"request_id":"..."}
 ```
 
-The API stores user-owned repositories, Issue plans, and workflow layout in PostgreSQL. SQL migrations run at service startup. Except OAuth start/callback and liveness, API calls require the `codedispatch_session` cookie issued by GitLab OAuth login. State-changing routes check same-origin request metadata.
+The API stores user-owned repositories, Issue plans, and workflow layout in PostgreSQL. SQL migrations run at service startup. Except local registration/login, OAuth callbacks, and liveness, API calls require the `codedispatch_session` cookie issued by local username/password login. State-changing routes check same-origin request metadata.
 
 ## Authentication and platform connections
 
-- `GET /api/v1/auth/gitlab/start` starts login and redirects to GitLab. `POST /api/v1/auth/{github|gitee}/start` starts an authenticated account link and returns an `authorization_url`; the browser follows that URL to provider consent.
-- `GET /api/v1/auth/{gitlab|github|gitee}/callback` handles OAuth callbacks.
-- `GET /api/v1/auth/me` returns the signed-in user and linked provider identities.
-- `DELETE /api/v1/auth/{github|gitee}` disconnects a linked provider.
-- `POST /api/v1/auth/logout` signs out; a valid GitLab session and same-origin request are required.
+The platform identity is a local CodeDispatch account. GitLab, GitHub, and Gitee OAuth are repository-access integrations and never create a platform login session.
 
-OAuth client credentials and the 32-byte `TOKEN_ENCRYPTION_KEY` are server environment settings. Generate the key from 32 random bytes, base64 encode it, and keep it stable across restarts. Linked provider tokens are AES-GCM encrypted before persistence and are never returned by the API. OAuth state is short-lived, single-use, and also tied to an HttpOnly browser cookie. GitHub/Gitee callbacks must retain the same GitLab session that initiated account linking. Set `GITLAB_BASE_URL` to the GitLab instance root URL used for API/OAuth endpoints. Set `BACKEND_PUBLIC_URL` to the externally reachable backend origin, then register these callbacks in the matching OAuth apps:
+- `POST /api/v1/auth/register` creates a local account and session.
+
+```json
+{"username":"alice","password":"correct-horse"}
+```
+
+- `POST /api/v1/auth/login` authenticates a local account and returns an HttpOnly `codedispatch_session` cookie.
+
+```json
+{"username":"alice","password":"correct-horse"}
+```
+
+- `POST /api/v1/auth/{gitlab|github|gitee}/start` requires a local session and returns an `authorization_url`; the browser follows that URL to provider consent.
+- `GET /api/v1/auth/{gitlab|github|gitee}/callback` requires the same local session, links the provider identity, and redirects to settings.
+- The OAuth start/callback routes never create a platform session. `DELETE /api/v1/auth/{gitlab|github|gitee}` disconnects the selected provider.
+- `GET /api/v1/auth/me` returns the signed-in local user and linked provider identities.
+- `POST /api/v1/auth/logout` signs out and requires a valid local session and same-origin request.
+
+Usernames are case-insensitive, 3-32 ASCII letters/numbers/underscore/hyphen characters, and must start with a letter or number. Passwords are 8-72 bytes and stored only as bcrypt hashes. Each user may link at most one account per provider.
+
+OAuth client credentials and the 32-byte `TOKEN_ENCRYPTION_KEY` are server environment settings. Generate the key from 32 random bytes, base64 encode it, and keep it stable across restarts. Linked provider tokens are AES-GCM encrypted before persistence and are never returned by the API. OAuth state is short-lived, single-use, provider-bound, local-user-bound, and tied to an HttpOnly browser cookie. All three provider callbacks must retain the same local session that initiated account linking. Set `GITLAB_BASE_URL` to the GitLab instance root URL used for API/OAuth endpoints. Set `BACKEND_PUBLIC_URL` to the externally reachable backend origin, then register these callbacks in the matching OAuth apps:
 
 - GitLab `GITLAB_OAUTH_CLIENT_ID` / `GITLAB_OAUTH_CLIENT_SECRET`: `${BACKEND_PUBLIC_URL}/api/v1/auth/gitlab/callback`
 - GitHub `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET`: `${BACKEND_PUBLIC_URL}/api/v1/auth/github/callback`
@@ -24,7 +40,7 @@ OAuth client credentials and the 32-byte `TOKEN_ENCRYPTION_KEY` are server envir
 
 Set `FRONTEND_URL` to the UI origin separately. For local development, use backend `http://localhost:8080` and frontend `http://localhost:5173`.
 
-For an existing installation with unowned GitLab rows, an administrator may set `LEGACY_DATA_OWNER_GITLAB_USER_ID` to the GitLab numeric user ID that should own those rows. The service assigns legacy rows only after that GitLab user exists and makes a request; other users cannot trigger or view the migration.
+The current MVP does not migrate legacy GitLab-OAuth users to local accounts. Existing OAuth-created rows remain unloginable until a future explicit migration feature is implemented. The legacy `LEGACY_DATA_OWNER_GITLAB_USER_ID` setting remains only for compatibility with older data ownership; it does not provide platform authentication.
 
 ## Inbox
 
@@ -46,7 +62,7 @@ Optional `provider=gitlab|github|gitee` filters Issue sources before pagination.
 {"provider":"github","project_path":"team/issues","iid":101}
 ```
 
-The provider must be connected to the signed-in GitLab user, and the source project must first be registered with `kind: "issue"`. The service fetches the Issue from the selected provider and creates a user-owned `DRAFT` plan. Repeating an import is idempotent.
+The provider must be connected to the signed-in local user, and the source project must first be registered with `kind: "issue"`. The service fetches the Issue from the selected provider and creates a user-owned `DRAFT` plan. Repeating an import is idempotent.
 
 `PUT /api/v1/issues/{issueId}/plan` saves the draft subtask layout for an editable (`DRAFT` or `PENDING_APPROVAL`) plan. It never dispatches an Agent or Runner job.
 

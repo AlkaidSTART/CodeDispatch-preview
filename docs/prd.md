@@ -2,7 +2,7 @@
 
 > **文档状态**：v1.2（GitLab / GitHub / Gitee 多平台 MVP）
 > **目标用户**：内部前端研发团队
-> **平台范围**：GitLab CE 18.5.2、GitHub.com、Gitee.com；GitLab 用于统一登录，三平台均支持首阶段 Issue 来源和仓库登记
+> **平台范围**：CodeDispatch 本地账号用于平台登录；GitLab CE 18.5.2、GitHub.com、Gitee.com OAuth 用于仓库访问授权，三平台均支持首阶段 Issue 来源和仓库登记
 > **平台技术栈**：Go（Gin / Echo）+ React（TypeScript）+ PostgreSQL + Asynq / Redis
 
 ---
@@ -18,7 +18,7 @@
 
 ### 1.2 核心定位
 本平台定位为**面向内部前端团队的跨平台、跨仓库 AI 研发编排工作台（变更编排状态机 + 人工审查工作台）**：
-- **首阶段已交付能力**：通过 GitLab OAuth 登录；按当前 GitLab 用户连接 GitHub/Gitee；从三平台已登记的 Issue 仓库导入 Issue；登记三平台 Issue 仓库和目标代码仓库；编辑、配置目标仓库与执行波次并保存拆分草案。来源 Issue 和目标仓库可以属于不同平台。
+- **首阶段已交付能力**：通过本地用户名/密码注册和登录；在系统设置中按当前本地账号连接 GitLab、GitHub、Gitee OAuth 并读取仓库权限；从三平台已登记的 Issue 仓库导入 Issue；登记三平台 Issue 仓库和目标代码仓库；编辑、配置目标仓库与执行波次并保存拆分草案。来源 Issue 和目标仓库可以属于不同平台。
 - **后续执行闭环规划**：Agent 派发、自检、跨平台分支推送、PR/MR 创建与审查、CI/Webhook 回调、评论回写、合并和 Issue 关闭仍是规划能力。本阶段保存计划不会触发 Agent 或 Runner，界面不得将规划能力显示为已开放。
 - **设计原则**：
   - **各代码平台作为各自数据源（Source of Truth）**：Issue、仓库、PR/MR、CI 状态和评论保留在对应平台，平台存储授权连接、拆解计划、跨平台任务关联和编排状态。
@@ -40,7 +40,7 @@
 | 角色 | 职责与权限 |
 |---|---|
 | **研发工程师（发起人 / 审查人）** | 导入 Issue、编辑并确认拆分计划、查看子任务执行进度与效果截图、对 MR 评论打回重做、点击确认合并。 |
-| **平台管理员（Team Lead / DevOps）** | 配置 GitLab 登录 OAuth、GitHub/Gitee OAuth 应用、LLM 网关与可用模型列表、登记纳管仓库、维护 `agent-runner` 镜像及全局安全策略。 |
+| **平台管理员（Team Lead / DevOps）** | 配置 GitLab、GitHub、Gitee OAuth 应用、LLM 网关与可用模型列表、登记纳管仓库、维护 `agent-runner` 镜像及全局安全策略。 |
 | **AI Coding Agent（系统执行者）** | 后续执行阶段按目标仓库 Provider 获取最小必要权限（**无受保护分支合并权限**），在隔离容器中拉取代码、按指令修改、自检并创建对应平台的 PR/MR。 |
 
 ### 2.2 端到端核心流程
@@ -101,14 +101,15 @@ stateDiagram-v2
 
 | 能力 | GitLab | GitHub | Gitee | 首个多平台 MVP |
 |---|---|---|---|---|
-| OAuth 登录身份 | 统一登录 | 个人账号连接 | 个人账号连接 | 支持 |
+| 平台登录身份 | CodeDispatch 本地账号 | CodeDispatch 本地账号 | CodeDispatch 本地账号 | 支持 |
+| OAuth 仓库授权 | 个人账号连接 | 个人账号连接 | 个人账号连接 | 支持 |
 | Issue 读取与导入 | 支持 | 支持 | 支持 | 支持 |
 | 仓库读取与登记 | 支持 | 支持 | 支持 | 支持 |
 | Issue 来源与目标仓库跨平台路由 | 支持 | 支持 | 支持 | 允许独立选择并保存拆分草案 |
 | 分支推送与 PR/MR 创建 | 后续适配 | 后续适配 | 后续适配 | 暂不支持 |
 | CI/Webhook、评论回写与合并 | 后续适配 | 后续适配 | 后续适配 | 暂不支持 |
 
-首阶段具体验收范围：OAuth 配置状态与用户连接状态可见；GitHub/Gitee 授权绑定现有 GitLab 登录用户，令牌加密后存储；可登记三平台的 Issue 来源仓库和目标仓库，选择来源平台、仓库路径和 Issue 编号导入；拆分草案可增删子任务、分配任一已登记目标仓库、调整波次并版本化保存。保存接口只更新数据库草案，不执行派发。
+首阶段具体验收范围：本地账号注册、登录和退出可用；三平台 OAuth 配置状态与用户连接状态可见；GitLab/GitHub/Gitee 授权均绑定当前本地账号，令牌加密后存储，且 OAuth 不能用于平台登录；可登记三平台的 Issue 来源仓库和目标仓库，选择来源平台、仓库路径和 Issue 编号导入；拆分草案可增删子任务、分配任一已登记目标仓库、调整波次并版本化保存。保存接口只更新数据库草案，不执行派发。
 
 ---
 
@@ -120,11 +121,11 @@ stateDiagram-v2
 
 | 编号 | 功能项 | 需求描述 | 优先级 |
 |---|---|---|---|
-| CFG-01 | 多平台授权连接 | GitLab OAuth 作为统一登录；GitHub/Gitee OAuth 连接按当前 GitLab 用户隔离，访问令牌使用 AES-GCM 加密存储。 | P0 |
+| CFG-01 | 多平台授权连接 | GitLab、GitHub、Gitee OAuth 均仅用于仓库访问授权，按当前本地账号隔离；支持连接、重新授权和断开，访问令牌使用 AES-GCM 加密存储。 | P0 |
 | CFG-02 | Issue 仓库与业务仓库登记 | 登记 GitLab/GitHub/Gitee 的需求来源仓库与目标代码仓库；记录平台、平台仓库 ID、默认分支、技术栈、仓库说明及 Agent 镜像。 | P0 |
 | CFG-03 | 多模型与 LLM 网关管理 | 对接统一 LLM 网关（如 LiteLLM / new-api），支持配置多个外部大模型供应商（Claude / OpenAI / DeepSeek / 通义等）；支持分别为"任务拆分"、"Agent 编码"、"AI Review"指定默认模型。 | P0 |
 | CFG-04 | Provider Webhook 配置与健康检查 | 按 GitLab/GitHub/Gitee adapter 配置和校验 PR/MR、CI、Issue 事件 Webhook 及中央 Runner 触发能力。 | P1 |
-| CFG-05 | GitLab OAuth2 统一登录 | 直接对接自建 GitLab OAuth2 登录鉴权，平台用户与 GitLab 账号一一映射，保障人工卡口审批与操作审计日志的账号一致性。 | P0 |
+| CFG-05 | 本地账号登录 | 首次使用者创建唯一用户名和密码；密码使用 bcrypt 哈希存储，通过 HttpOnly Cookie 会话登录。代码平台 OAuth 不参与平台身份认证。 | P0 |
 
 ### 4.2 Issue 导入与任务拆分（人工卡口①）
 
@@ -189,7 +190,7 @@ flowchart LR
     end
 
     subgraph Providers ["代码托管平台"]
-        GL["GitLab CE · 统一登录 / Runner"]
+        GL["GitLab CE · OAuth 仓库授权 / Runner"]
         GH["GitHub"]
         GT["Gitee"]
         RUNNER["中央 agent-runner 仓库 + Docker Runner"]
@@ -208,7 +209,7 @@ flowchart LR
 
 | 层级 | 推荐方案 | 说明 |
 |---|---|---|
-| 后端服务 | Go（Gin / Echo） | 高并发、低资源占用、单二进制部署简便；鉴权直接对接自建 GitLab OAuth2。 |
+| 后端服务 | Go（Gin / Echo） | 高并发、低资源占用、单二进制部署简便；本地账号会话与三平台 OAuth 仓库授权解耦。 |
 | 前端工作台 | React + TypeScript | 展示母 Issue 看板、拆分编辑器、聚合审查视图。 |
 | 数据存储 | PostgreSQL + GORM / sqlc | 存储编排状态、拆分记录、审计日志、模型费用统计。 |
 | 异步队列 | Redis + Asynq | 负责子任务并发调度、Webhook 异步消费、按仓库维度的串行合并队列。 |
@@ -249,9 +250,9 @@ flowchart LR
   - 对比 2~3 款开源 Headless Agent 在实际前端需求上的效果并定型。
 
 ### Phase 1：MVP 工作台上线（2~3 周）
-- **目标**：首个可验收多平台 MVP，完成统一登录、平台账号连接、Issue 导入和仓库登记。
+- **目标**：首个可验收多平台 MVP，完成本地账号登录、三平台授权连接、Issue 导入和仓库登记。
 - **交付物**：
-  - GitLab OAuth 登录、GitHub/Gitee 个人账号连接、三平台 Issue 导入和仓库登记。
+  - CodeDispatch 本地账号注册/登录、GitLab/GitHub/Gitee 个人账号 OAuth 连接、三平台 Issue 导入和仓库登记。
   - Issue 来源与目标代码仓库可跨平台选择，并持久化平台、仓库和 Issue 对象标识。
   - 登录、连接状态、Issue 导入和仓库登记页面展示真实三平台状态。
   - Agent 执行、PR/MR 创建、CI/Webhook、评论、合并与母 Issue 回写属于后续 Provider 闭环阶段，首个 MVP 界面标明未开放。

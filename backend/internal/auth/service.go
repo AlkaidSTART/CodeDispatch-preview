@@ -10,29 +10,45 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
+	"regexp"
 	"strings"
 	"time"
 
 	"codedispatch-preview/internal/provider"
+	"github.com/google/uuid"
+	"golang.org/x/crypto/bcrypt"
 )
 
-var ErrInvalidState = errors.New("invalid oauth state")
-var ErrInvalidSession = errors.New("invalid session")
-var ErrNotConfigured = errors.New("oauth provider not configured")
+var (
+	ErrInvalidState       = errors.New("invalid oauth state")
+	ErrInvalidSession     = errors.New("invalid session")
+	ErrNotConfigured      = errors.New("oauth provider not configured")
+	ErrInvalidUsername    = errors.New("invalid username")
+	ErrWeakPassword       = errors.New("password must be 8-72 bytes")
+	ErrUsernameTaken      = errors.New("username already exists")
+	ErrInvalidCredentials = errors.New("invalid credentials")
+)
 
-type User struct{ ID, GitLabUserID, Username, Email string }
+var usernamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{2,31}$`)
+
+type User struct{ ID, Username string }
 type Credential struct{ Provider, ProviderUserID, Account string }
 type userIDKey struct{}
 
 func WithUserID(ctx context.Context, userID string) context.Context {
 	return context.WithValue(ctx, userIDKey{}, userID)
 }
-func UserID(ctx context.Context) string { value, _ := ctx.Value(userIDKey{}).(string); return value }
+
+func UserID(ctx context.Context) string {
+	value, _ := ctx.Value(userIDKey{}).(string)
+	return value
+}
 
 type Store interface {
 	SaveOAuthState(context.Context, string, string, string, string, time.Time) error
 	ConsumeOAuthState(context.Context, string, string) (string, string, error)
-	UpsertUser(context.Context, provider.Identity) (User, error)
+	CreateUser(context.Context, string, string, string) (User, error)
+	UserCredentialsByUsername(context.Context, string) (User, string, error)
 	SaveCredential(context.Context, string, string, provider.Identity, []byte, []byte, *time.Time) error
 	CreateSession(context.Context, string, string, time.Time) error
 	UserBySession(context.Context, string) (User, error)
@@ -42,6 +58,7 @@ type Store interface {
 	DisconnectProvider(context.Context, string, string) error
 	DeleteRepository(context.Context, string, string) error
 }
+
 type Service struct {
 	store                Store
 	clients              map[string]provider.Client
@@ -61,10 +78,75 @@ func New(store Store, clients []provider.Client, encryptionKey []byte, secureCoo
 			byName[client.Name()] = client
 		}
 	}
-	return &Service{store: store, clients: byName, key: key, secure: secureCookie, sessionTTL: 7 * 24 * time.Hour, stateTTL: 10 * time.Minute}, nil
+	return &Service{
+		store:      store,
+		clients:    byName,
+		key:        key,
+		secure:     secureCookie,
+		sessionTTL: 7 * 24 * time.Hour,
+		stateTTL:   10 * time.Minute,
+	}, nil
 }
+
 func (s *Service) Client(name string) provider.Client { return s.clients[name] }
-func (s *Service) Start(ctx context.Context, name, redirectURI, linkUser string) (string, string, error) {
+
+func (s *Service) Register(ctx context.Context, username, password string) (User, string, error) {
+	username = normalizeUsername(username)
+	if !usernamePattern.MatchString(username) {
+		return User{}, "", ErrInvalidUsername
+	}
+	if len(password) < 8 || len(password) > 72 {
+		return User{}, "", ErrWeakPassword
+	}
+	passwordHash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+	if err != nil {
+		return User{}, "", err
+	}
+	user, err := s.store.CreateUser(ctx, uuid.NewString(), username, string(passwordHash))
+	if err != nil {
+		return User{}, "", err
+	}
+	session, err := s.createSession(ctx, user)
+	if err != nil {
+		return User{}, "", err
+	}
+	return user, session, nil
+}
+
+func (s *Service) Login(ctx context.Context, username, password string) (User, string, error) {
+	username = normalizeUsername(username)
+	if !usernamePattern.MatchString(username) || password == "" {
+		return User{}, "", ErrInvalidCredentials
+	}
+	user, passwordHash, err := s.store.UserCredentialsByUsername(ctx, username)
+	if err != nil || passwordHash == "" {
+		return User{}, "", ErrInvalidCredentials
+	}
+	if err := bcrypt.CompareHashAndPassword([]byte(passwordHash), []byte(password)); err != nil {
+		return User{}, "", ErrInvalidCredentials
+	}
+	session, err := s.createSession(ctx, user)
+	if err != nil {
+		return User{}, "", err
+	}
+	return user, session, nil
+}
+
+func (s *Service) createSession(ctx context.Context, user User) (string, error) {
+	session, err := randomToken(32)
+	if err != nil {
+		return "", err
+	}
+	if err := s.store.CreateSession(ctx, hash(session), user.ID, time.Now().Add(s.sessionTTL)); err != nil {
+		return "", err
+	}
+	return session, nil
+}
+
+func (s *Service) StartLink(ctx context.Context, name, redirectURI, userID string) (string, string, error) {
+	if !validProviderName(name) || strings.TrimSpace(userID) == "" {
+		return "", "", ErrInvalidState
+	}
 	client := s.clients[name]
 	if client == nil || !client.Configured() {
 		return "", "", ErrNotConfigured
@@ -73,105 +155,77 @@ func (s *Service) Start(ctx context.Context, name, redirectURI, linkUser string)
 	if err != nil {
 		return "", "", err
 	}
-	purpose := "login"
-	if linkUser != "" {
-		purpose = "link"
-	}
-	if err := s.store.SaveOAuthState(ctx, hash(state), name, purpose, linkUser, time.Now().Add(s.stateTTL)); err != nil {
+	if err := s.store.SaveOAuthState(ctx, hash(state), name, "link", userID, time.Now().Add(s.stateTTL)); err != nil {
 		return "", "", err
 	}
 	return client.AuthorizationURL(state, redirectURI), state, nil
 }
-func (s *Service) Complete(ctx context.Context, name, code, state, redirectURI, expectedUserID string) (User, string, string, error) {
+
+func (s *Service) CompleteLink(ctx context.Context, name, code, state, redirectURI, expectedUserID string) (string, error) {
+	if !validProviderName(name) {
+		return "", ErrInvalidState
+	}
 	client := s.clients[name]
 	if client == nil || !client.Configured() {
-		return User{}, "", "", ErrNotConfigured
+		return "", ErrNotConfigured
 	}
 	storedUser, purpose, err := s.store.ConsumeOAuthState(ctx, hash(state), name)
-	if err != nil {
-		return User{}, "", "", ErrInvalidState
+	if err != nil || purpose != "link" || storedUser == "" {
+		return "", ErrInvalidState
 	}
-	if (purpose == "login" && (name != "gitlab" || storedUser != "")) || (purpose == "link" && (name == "gitlab" || storedUser == "")) {
-		return User{}, "", "", ErrInvalidState
-	}
-	if purpose == "link" && (expectedUserID == "" || expectedUserID != storedUser) {
-		return User{}, "", "", ErrInvalidState
+	if expectedUserID == "" || expectedUserID != storedUser {
+		return "", ErrInvalidState
 	}
 	token, err := client.ExchangeCode(ctx, code, redirectURI)
 	if err != nil {
-		return User{}, "", "", err
+		return "", err
 	}
 	identity, err := client.CurrentUser(ctx, token)
 	if err != nil {
-		return User{}, "", "", err
-	}
-	userID := storedUser
-	if purpose == "login" {
-		user, err := s.store.UpsertUser(ctx, identity)
-		if err != nil {
-			return User{}, "", "", err
-		}
-		userID = user.ID
-	} else if userID == "" {
-		return User{}, "", "", ErrInvalidState
+		return "", err
 	}
 	access, err := s.encrypt([]byte(token.AccessToken))
 	if err != nil {
-		return User{}, "", "", err
+		return "", err
 	}
 	var refresh []byte
 	if token.RefreshToken != "" {
 		refresh, err = s.encrypt([]byte(token.RefreshToken))
 		if err != nil {
-			return User{}, "", "", err
+			return "", err
 		}
 	}
-	if err := s.store.SaveCredential(ctx, userID, name, identity, access, refresh, token.ExpiresAt); err != nil {
-		return User{}, "", "", err
+	if err := s.store.SaveCredential(ctx, storedUser, name, identity, access, refresh, token.ExpiresAt); err != nil {
+		return "", err
 	}
-	if purpose == "link" {
-		return User{ID: userID}, "", identity.Username, nil
-	}
-	if name != "gitlab" {
-		return User{}, "", "", ErrInvalidState
-	}
-	session, err := randomToken(32)
-	if err != nil {
-		return User{}, "", "", err
-	}
-	if err := s.store.CreateSession(ctx, hash(session), userID, time.Now().Add(s.sessionTTL)); err != nil {
-		return User{}, "", "", err
-	}
-	user, err := s.store.UserBySession(ctx, hash(session))
-	if err != nil {
-		return User{}, "", "", err
-	}
-	return user, session, identity.Username, nil
+	return identity.Username, nil
 }
+
 func (s *Service) Authenticate(ctx context.Context, session string) (User, error) {
 	if session == "" {
 		return User{}, ErrInvalidSession
 	}
 	return s.store.UserBySession(ctx, hash(session))
 }
+
 func (s *Service) SignOut(ctx context.Context, session string) error {
 	if session == "" {
 		return nil
 	}
 	return s.store.DeleteSession(ctx, hash(session))
 }
+
 func (s *Service) LinkedProviders(ctx context.Context, userID string) ([]Credential, error) {
 	return s.store.ListCredentials(ctx, userID)
 }
+
 func (s *Service) Disconnect(ctx context.Context, userID, providerName string) error {
-	if providerName == "gitlab" {
-		return ErrNotConfigured
-	}
-	if providerName != "github" && providerName != "gitee" {
+	if !validProviderName(providerName) {
 		return ErrNotConfigured
 	}
 	return s.store.DisconnectProvider(ctx, userID, providerName)
 }
+
 func (s *Service) AccessToken(ctx context.Context, userID, providerName string) (provider.Token, error) {
 	client := s.clients[providerName]
 	if client == nil || !client.Configured() {
@@ -187,6 +241,7 @@ func (s *Service) AccessToken(ctx context.Context, userID, providerName string) 
 	}
 	return provider.Token{AccessToken: string(plain)}, nil
 }
+
 func (s *Service) encrypt(plain []byte) ([]byte, error) {
 	block, err := aes.NewCipher(s.key)
 	if err != nil {
@@ -202,6 +257,7 @@ func (s *Service) encrypt(plain []byte) ([]byte, error) {
 	}
 	return append(nonce, gcm.Seal(nil, nonce, plain, nil)...), nil
 }
+
 func Decrypt(ciphertext, key []byte) ([]byte, error) {
 	block, err := aes.NewCipher(key)
 	if err != nil {
@@ -216,10 +272,20 @@ func Decrypt(ciphertext, key []byte) ([]byte, error) {
 	}
 	return gcm.Open(nil, ciphertext[:gcm.NonceSize()], ciphertext[gcm.NonceSize():], nil)
 }
+
+func validProviderName(name string) bool {
+	return name == "gitlab" || name == "github" || name == "gitee"
+}
+
+func normalizeUsername(value string) string {
+	return strings.ToLower(strings.TrimSpace(value))
+}
+
 func hash(value string) string {
 	sum := sha256.Sum256([]byte(value))
 	return hex.EncodeToString(sum[:])
 }
+
 func randomToken(size int) (string, error) {
 	buf := make([]byte, size)
 	if _, err := io.ReadFull(rand.Reader, buf); err != nil {
@@ -227,6 +293,7 @@ func randomToken(size int) (string, error) {
 	}
 	return base64.RawURLEncoding.EncodeToString(buf), nil
 }
+
 func EncryptionKey(value string) ([]byte, error) {
 	value = strings.TrimSpace(value)
 	if value == "" {
@@ -240,4 +307,5 @@ func EncryptionKey(value string) ([]byte, error) {
 	}
 	return nil, errors.New("TOKEN_ENCRYPTION_KEY must be 32 bytes or base64 encoded 32 bytes")
 }
+
 func (s *Service) SecureCookie() bool { return s.secure }

@@ -24,82 +24,116 @@ func NewAuthHandler(app *service.App, cfg *config.Config) *AuthHandler {
 	return &AuthHandler{app: app, cfg: cfg}
 }
 
+type credentialsRequest struct {
+	Username string `json:"username"`
+	Password string `json:"password"`
+}
+
+func (h *AuthHandler) Register(c *gin.Context) {
+	if h.app.Auth() == nil {
+		response.Error(c, http.StatusServiceUnavailable, http.StatusServiceUnavailable, "账号服务未配置")
+		return
+	}
+	var req credentialsRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.BadRequest(c, "请输入用户名和密码")
+		return
+	}
+	user, session, err := h.app.Auth().Register(c.Request.Context(), req.Username, req.Password)
+	if err != nil {
+		switch {
+		case errors.Is(err, auth.ErrInvalidUsername):
+			response.BadRequest(c, "用户名需为 3-32 位字母、数字、下划线或连字符，并以字母或数字开头")
+		case errors.Is(err, auth.ErrWeakPassword):
+			response.BadRequest(c, "密码需为 8-72 个字符")
+		case errors.Is(err, auth.ErrUsernameTaken):
+			response.Error(c, http.StatusConflict, http.StatusConflict, "用户名已被使用")
+		default:
+			response.InternalError(c, "创建账号失败")
+		}
+		return
+	}
+	h.setCookie(c, "codedispatch_session", session, 7*24*60*60)
+	response.Created(c, gin.H{"id": user.ID, "username": user.Username})
+}
+
+func (h *AuthHandler) Login(c *gin.Context) {
+	if h.app.Auth() == nil {
+		response.Error(c, http.StatusServiceUnavailable, http.StatusServiceUnavailable, "账号服务未配置")
+		return
+	}
+	var req credentialsRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.BadRequest(c, "请输入用户名和密码")
+		return
+	}
+	user, session, err := h.app.Auth().Login(c.Request.Context(), req.Username, req.Password)
+	if errors.Is(err, auth.ErrInvalidCredentials) {
+		response.Error(c, http.StatusUnauthorized, http.StatusUnauthorized, "用户名或密码错误")
+		return
+	}
+	if err != nil {
+		response.InternalError(c, "登录失败")
+		return
+	}
+	h.setCookie(c, "codedispatch_session", session, 7*24*60*60)
+	response.OK(c, gin.H{"id": user.ID, "username": user.Username})
+}
+
 func (h *AuthHandler) Start(c *gin.Context) {
 	name := strings.ToLower(c.Param("provider"))
-	if name != "gitlab" && name != "github" && name != "gitee" {
+	if !validProvider(name) {
 		response.BadRequest(c, "不支持的代码平台")
 		return
 	}
 	if h.app.Auth() == nil {
-		response.Error(c, http.StatusServiceUnavailable, http.StatusServiceUnavailable, "OAuth 登录未配置")
+		response.Error(c, http.StatusServiceUnavailable, http.StatusServiceUnavailable, "账号服务未配置")
 		return
 	}
-	userID := ""
-	if name != "gitlab" {
-		if value, ok := c.Get(middleware.UserIDKey); ok {
-			userID, _ = value.(string)
-		}
-		if userID == "" {
-			response.Error(c, http.StatusUnauthorized, http.StatusUnauthorized, "请先使用 GitLab 登录")
-			return
-		}
+	userID, _ := c.Get(middleware.UserIDKey)
+	currentUserID, _ := userID.(string)
+	if currentUserID == "" {
+		response.Error(c, http.StatusUnauthorized, http.StatusUnauthorized, "请先登录")
+		return
 	}
 	client := h.app.Auth().Client(name)
 	if client == nil || !client.Configured() {
 		response.Error(c, http.StatusServiceUnavailable, http.StatusServiceUnavailable, "该平台 OAuth 尚未配置")
 		return
 	}
-	target, state, err := h.app.Auth().Start(c.Request.Context(), name, h.callbackURL(name), userID)
+	target, state, err := h.app.Auth().StartLink(c.Request.Context(), name, h.callbackURL(name), currentUserID)
 	if err != nil {
 		response.InternalError(c, "无法开始 OAuth 授权")
 		return
 	}
 	h.setCookie(c, "codedispatch_oauth_state", state, 600)
-	if c.Request.Method == http.MethodPost {
-		response.OK(c, gin.H{"authorization_url": target})
-		return
-	}
-	c.Redirect(http.StatusFound, target)
+	response.OK(c, gin.H{"authorization_url": target})
 }
 
 func (h *AuthHandler) Callback(c *gin.Context) {
 	name, state, code := strings.ToLower(c.Param("provider")), c.Query("state"), c.Query("code")
 	stateCookie, cookieErr := c.Cookie("codedispatch_oauth_state")
 	h.setCookie(c, "codedispatch_oauth_state", "", -1)
-	if h.app.Auth() == nil || c.Query("error") != "" || state == "" || code == "" || cookieErr != nil || stateCookie != state {
+	if !validProvider(name) || h.app.Auth() == nil || c.Query("error") != "" || state == "" || code == "" || cookieErr != nil || stateCookie != state {
 		c.Redirect(http.StatusFound, h.cfg.Auth.FrontendURL+"/login?oauth=failed")
 		return
 	}
-	if name == "github" || name == "gitee" {
-		session, err := c.Cookie("codedispatch_session")
-		if err != nil {
-			c.Redirect(http.StatusFound, h.cfg.Auth.FrontendURL+"/login?oauth=failed")
-			return
-		}
-		currentUser, err := h.app.Auth().Authenticate(c.Request.Context(), session)
-		if err != nil {
-			c.Redirect(http.StatusFound, h.cfg.Auth.FrontendURL+"/login?oauth=failed")
-			return
-		}
-		_, _, account, err := h.app.Auth().Complete(c.Request.Context(), name, code, state, h.callbackURL(name), currentUser.ID)
-		if err != nil {
-			c.Redirect(http.StatusFound, h.cfg.Auth.FrontendURL+"/login?oauth=failed")
-			return
-		}
-		c.Redirect(http.StatusFound, h.cfg.Auth.FrontendURL+"/settings?connected="+url.QueryEscape(name)+"&account="+url.QueryEscape(account))
-		return
-	}
-	user, session, account, err := h.app.Auth().Complete(c.Request.Context(), name, code, state, h.callbackURL(name), "")
+	session, err := c.Cookie("codedispatch_session")
 	if err != nil {
-		c.Redirect(http.StatusFound, h.cfg.Auth.FrontendURL+"/login?oauth=failed")
+		c.Redirect(http.StatusFound, h.cfg.Auth.FrontendURL+"/login?auth=required")
 		return
 	}
-	if session != "" {
-		h.setCookie(c, "codedispatch_session", session, 7*24*60*60)
+	currentUser, err := h.app.Auth().Authenticate(c.Request.Context(), session)
+	if err != nil {
+		c.Redirect(http.StatusFound, h.cfg.Auth.FrontendURL+"/login?auth=required")
+		return
 	}
-	_ = user
-	_ = account
-	c.Redirect(http.StatusFound, h.cfg.Auth.FrontendURL+"/inbox")
+	account, err := h.app.Auth().CompleteLink(c.Request.Context(), name, code, state, h.callbackURL(name), currentUser.ID)
+	if err != nil {
+		c.Redirect(http.StatusFound, h.cfg.Auth.FrontendURL+"/settings?connect=failed&provider="+url.QueryEscape(name))
+		return
+	}
+	c.Redirect(http.StatusFound, h.cfg.Auth.FrontendURL+"/settings?connected="+url.QueryEscape(name)+"&account="+url.QueryEscape(account))
 }
 
 func (h *AuthHandler) Me(c *gin.Context) {
@@ -136,6 +170,10 @@ func (h *AuthHandler) callbackURL(providerName string) string {
 
 func (h *AuthHandler) setCookie(c *gin.Context, name, value string, maxAge int) {
 	http.SetCookie(c.Writer, &http.Cookie{Name: name, Value: value, Path: "/", MaxAge: maxAge, Secure: h.cfg.Auth.CookieSecure, HttpOnly: true, SameSite: http.SameSiteLaxMode})
+}
+
+func validProvider(name string) bool {
+	return name == "gitlab" || name == "github" || name == "gitee"
 }
 
 type ProviderAPI struct{ app *service.App }
@@ -223,7 +261,7 @@ func (h *ProviderAPI) RegisterRepository(c *gin.Context) {
 
 func (h *ProviderAPI) Disconnect(c *gin.Context) {
 	if h.app.Auth() == nil {
-		response.Error(c, http.StatusServiceUnavailable, http.StatusServiceUnavailable, "OAuth 登录未配置")
+		response.Error(c, http.StatusServiceUnavailable, http.StatusServiceUnavailable, "账号服务未配置")
 		return
 	}
 	userID, _ := c.Get(middleware.UserIDKey)

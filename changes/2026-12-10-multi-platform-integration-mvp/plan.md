@@ -54,3 +54,4 @@
 - 2026-12-10: Scope confirmed with user: GitLab login retained and implemented; GitHub/Gitee linked per GitLab user; PostgreSQL via pgx; token encryption; cross-platform source/target selection. Full PR/MR, CI, comment and merge execution deferred after this MVP.
 - 2026-12-10: Legacy-row upgrade requires an explicit GitLab numeric user ID to avoid silently assigning existing repositories/issues to the first arbitrary login.
 - 2026-12-10: User confirmed retaining split-draft editing/saving; saving remains non-dispatching and is part of this MVP.
+- 2026-12-10: Authentication model superseded by user decision: platform login is now local username/password; GitLab/GitHub/Gitee OAuth are settings-only repository integrations. See `changes/2026-12-10-local-auth-oauth-integrations/plan.md`.

@@ -33,61 +33,84 @@ func newTestRouter() http.Handler {
 		Auth:   config.AuthConfig{EncryptionKey: "12345678901234567890123456789012", FrontendURL: "http://localhost:5173", BackendURL: "http://localhost:8080"},
 	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	return router.New(cfg, logger, service.New(testStore{}, nil, cfg))
+	return router.New(cfg, logger, service.New(newTestStore(), nil, cfg))
 }
 
-type testStore struct{}
+type testStore struct {
+	users     map[string]auth.User
+	usernames map[string]string
+	passwords map[string]string
+}
 
-func (testStore) ListRepositories(context.Context, string) ([]model.Repository, error) {
+func newTestStore() *testStore {
+	return &testStore{users: map[string]auth.User{}, usernames: map[string]string{}, passwords: map[string]string{}}
+}
+
+func (s *testStore) ListRepositories(context.Context, string) ([]model.Repository, error) {
 	return []model.Repository{}, nil
 }
-func (testStore) CreateRepository(context.Context, model.Repository) (model.Repository, error) {
+func (s *testStore) CreateRepository(context.Context, model.Repository) (model.Repository, error) {
 	return model.Repository{}, nil
 }
-func (testStore) ListIssuePlans(context.Context, string, string, int, int) ([]model.IssuePlan, error) {
+func (s *testStore) ListIssuePlans(context.Context, string, string, int, int) ([]model.IssuePlan, error) {
 	return []model.IssuePlan{}, nil
 }
-func (testStore) ListIssuePlansByProvider(context.Context, string, string, string, int, int) ([]model.IssuePlan, error) {
+func (s *testStore) ListIssuePlansByProvider(context.Context, string, string, string, int, int) ([]model.IssuePlan, error) {
 	return []model.IssuePlan{}, nil
 }
-func (testStore) GetIssuePlan(context.Context, string, string) (model.IssuePlan, error) {
+func (s *testStore) GetIssuePlan(context.Context, string, string) (model.IssuePlan, error) {
 	return model.IssuePlan{}, service.ErrNotFound
 }
-func (testStore) ImportIssue(context.Context, model.IssuePlan) (model.IssuePlan, bool, error) {
+func (s *testStore) ImportIssue(context.Context, model.IssuePlan) (model.IssuePlan, bool, error) {
 	return model.IssuePlan{}, false, nil
 }
-func (testStore) SaveWorkflowLayout(context.Context, string, string, int, []model.Subtask) (model.IssuePlan, error) {
+func (s *testStore) SaveWorkflowLayout(context.Context, string, string, int, []model.Subtask) (model.IssuePlan, error) {
 	return model.IssuePlan{}, service.ErrNotFound
 }
-func (testStore) ListCredentials(context.Context, string) ([]auth.Credential, error) {
+func (s *testStore) ListCredentials(context.Context, string) ([]auth.Credential, error) {
 	return []auth.Credential{}, nil
 }
-func (testStore) SaveOAuthState(context.Context, string, string, string, string, time.Time) error {
+func (s *testStore) SaveOAuthState(context.Context, string, string, string, string, time.Time) error {
 	return nil
 }
-func (testStore) ConsumeOAuthState(context.Context, string, string) (string, string, error) {
+func (s *testStore) ConsumeOAuthState(context.Context, string, string) (string, string, error) {
 	return "", "", auth.ErrInvalidState
 }
-func (testStore) UpsertUser(_ context.Context, identity provider.Identity) (auth.User, error) {
-	return auth.User{ID: identity.ID, GitLabUserID: identity.ID, Username: identity.Username, Email: identity.Email}, nil
+func (s *testStore) CreateUser(_ context.Context, id, username, passwordHash string) (auth.User, error) {
+	if _, exists := s.usernames[strings.ToLower(username)]; exists {
+		return auth.User{}, auth.ErrUsernameTaken
+	}
+	user := auth.User{ID: id, Username: strings.ToLower(username)}
+	s.users[id] = user
+	s.usernames[user.Username] = id
+	s.passwords[id] = passwordHash
+	return user, nil
 }
-func (testStore) SaveCredential(context.Context, string, string, provider.Identity, []byte, []byte, *time.Time) error {
+
+func (s *testStore) UserCredentialsByUsername(_ context.Context, username string) (auth.User, string, error) {
+	id, ok := s.usernames[strings.ToLower(strings.TrimSpace(username))]
+	if !ok {
+		return auth.User{}, "", auth.ErrInvalidCredentials
+	}
+	return s.users[id], s.passwords[id], nil
+}
+func (s *testStore) SaveCredential(context.Context, string, string, provider.Identity, []byte, []byte, *time.Time) error {
 	return nil
 }
-func (testStore) CreateSession(context.Context, string, string, time.Time) error { return nil }
-func (testStore) UserBySession(context.Context, string) (auth.User, error) {
-	return auth.User{ID: "test-user", GitLabUserID: "test-user", Username: "Tester"}, nil
+func (s *testStore) CreateSession(context.Context, string, string, time.Time) error { return nil }
+func (s *testStore) UserBySession(context.Context, string) (auth.User, error) {
+	return auth.User{ID: "test-user", Username: "tester"}, nil
 }
-func (testStore) DeleteSession(context.Context, string) error              { return nil }
-func (testStore) DisconnectProvider(context.Context, string, string) error { return nil }
-func (testStore) GetCredential(context.Context, string, string) ([]byte, error) {
+func (s *testStore) DeleteSession(context.Context, string) error              { return nil }
+func (s *testStore) DisconnectProvider(context.Context, string, string) error { return nil }
+func (s *testStore) GetCredential(context.Context, string, string) ([]byte, error) {
 	return nil, auth.ErrNotConfigured
 }
-func (testStore) DeleteRepository(context.Context, string, string) error { return nil }
-func (testStore) InboxSummary(context.Context, string) (model.InboxSummary, error) {
+func (s *testStore) DeleteRepository(context.Context, string, string) error { return nil }
+func (s *testStore) InboxSummary(context.Context, string) (model.InboxSummary, error) {
 	return model.InboxSummary{}, nil
 }
-func (testStore) RunsSummary(context.Context, string, int) (model.RunsSummary, error) {
+func (s *testStore) RunsSummary(context.Context, string, int) (model.RunsSummary, error) {
 	return model.RunsSummary{ActiveRuns: []model.ActiveRun{}}, nil
 }
 
@@ -231,5 +254,63 @@ func TestLinkedProviderOAuthStartReturnsAuthorizationURL(t *testing.T) {
 	}
 	if stateCookie == "" {
 		t.Fatal("OAuth state cookie missing")
+	}
+}
+
+func TestLocalRegistrationLoginAndOAuthLoginRemoval(t *testing.T) {
+	r := newTestRouter()
+	register := httptest.NewRequest(http.MethodPost, "/api/v1/auth/register", strings.NewReader(`{"username":"alice","password":"correct-horse"}`))
+	register.Header.Set("Origin", "http://localhost:5173")
+	register.Header.Set("Content-Type", "application/json")
+	registerRec := httptest.NewRecorder()
+	r.ServeHTTP(registerRec, register)
+	if registerRec.Code != http.StatusCreated {
+		t.Fatalf("register status=%d body=%s", registerRec.Code, registerRec.Body.String())
+	}
+	foundSession := false
+	for _, cookie := range registerRec.Result().Cookies() {
+		if cookie.Name == "codedispatch_session" && cookie.Value != "" && cookie.HttpOnly {
+			foundSession = true
+		}
+	}
+	if !foundSession {
+		t.Fatal("register did not issue an HttpOnly session cookie")
+	}
+
+	login := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", strings.NewReader(`{"username":"ALICE","password":"correct-horse"}`))
+	login.Header.Set("Origin", "http://localhost:5173")
+	login.Header.Set("Content-Type", "application/json")
+	loginRec := httptest.NewRecorder()
+	r.ServeHTTP(loginRec, login)
+	if loginRec.Code != http.StatusOK {
+		t.Fatalf("login status=%d body=%s", loginRec.Code, loginRec.Body.String())
+	}
+
+	duplicate := httptest.NewRequest(http.MethodPost, "/api/v1/auth/register", strings.NewReader(`{"username":"ALICE","password":"another-password"}`))
+	duplicate.Header.Set("Origin", "http://localhost:5173")
+	duplicate.Header.Set("Content-Type", "application/json")
+	duplicateRec := httptest.NewRecorder()
+	r.ServeHTTP(duplicateRec, duplicate)
+	if duplicateRec.Code != http.StatusConflict {
+		t.Fatalf("duplicate status=%d body=%s", duplicateRec.Code, duplicateRec.Body.String())
+	}
+
+	oldLogin := httptest.NewRequest(http.MethodGet, "/api/v1/auth/gitlab/start", nil)
+	oldLoginRec := httptest.NewRecorder()
+	r.ServeHTTP(oldLoginRec, oldLogin)
+	if oldLoginRec.Code != http.StatusNotFound {
+		t.Fatalf("legacy OAuth login route status=%d body=%s", oldLoginRec.Code, oldLoginRec.Body.String())
+	}
+}
+
+func TestLocalAuthRejectsCrossOriginRequests(t *testing.T) {
+	r := newTestRouter()
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", strings.NewReader(`{"username":"alice","password":"correct-horse"}`))
+	req.Header.Set("Origin", "https://attacker.example")
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("cross-origin login status=%d body=%s", rec.Code, rec.Body.String())
 	}
 }

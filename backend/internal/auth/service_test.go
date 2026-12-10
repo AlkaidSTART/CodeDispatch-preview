@@ -17,15 +17,25 @@ type memoryStore struct {
 	}
 	credentials map[string][]byte
 	users       map[string]User
+	usernames   map[string]string
+	passwords   map[string]string
 	sessions    map[string]User
 }
 
 func newMemoryStore() *memoryStore {
-	return &memoryStore{states: map[string]struct {
-		provider, purpose, user string
-		expires                 time.Time
-	}{}, credentials: map[string][]byte{}, users: map[string]User{}, sessions: map[string]User{}}
+	return &memoryStore{
+		states: map[string]struct {
+			provider, purpose, user string
+			expires                 time.Time
+		}{},
+		credentials: map[string][]byte{},
+		users:       map[string]User{},
+		usernames:   map[string]string{},
+		passwords:   map[string]string{},
+		sessions:    map[string]User{},
+	}
 }
+
 func (s *memoryStore) SaveOAuthState(_ context.Context, key, p, purpose, user string, expires time.Time) error {
 	s.states[key] = struct {
 		provider, purpose, user string
@@ -33,6 +43,7 @@ func (s *memoryStore) SaveOAuthState(_ context.Context, key, p, purpose, user st
 	}{p, purpose, user, expires}
 	return nil
 }
+
 func (s *memoryStore) ConsumeOAuthState(_ context.Context, key, p string) (string, string, error) {
 	item, ok := s.states[key]
 	if ok {
@@ -43,19 +54,37 @@ func (s *memoryStore) ConsumeOAuthState(_ context.Context, key, p string) (strin
 	}
 	return item.user, item.purpose, nil
 }
-func (s *memoryStore) UpsertUser(_ context.Context, identity provider.Identity) (User, error) {
-	item := User{ID: identity.ID, GitLabUserID: identity.ID, Username: identity.Username, Email: identity.Email}
-	s.users[item.ID] = item
+
+func (s *memoryStore) CreateUser(_ context.Context, id, username, passwordHash string) (User, error) {
+	normalized := strings.ToLower(strings.TrimSpace(username))
+	if _, exists := s.usernames[normalized]; exists {
+		return User{}, ErrUsernameTaken
+	}
+	item := User{ID: id, Username: normalized}
+	s.users[id] = item
+	s.usernames[normalized] = id
+	s.passwords[id] = passwordHash
 	return item, nil
 }
-func (s *memoryStore) SaveCredential(_ context.Context, user, p string, _ provider.Identity, access, refresh []byte, _ *time.Time) error {
+
+func (s *memoryStore) UserCredentialsByUsername(_ context.Context, username string) (User, string, error) {
+	id, ok := s.usernames[strings.ToLower(strings.TrimSpace(username))]
+	if !ok {
+		return User{}, "", ErrInvalidCredentials
+	}
+	return s.users[id], s.passwords[id], nil
+}
+
+func (s *memoryStore) SaveCredential(_ context.Context, user, p string, _ provider.Identity, access, _ []byte, _ *time.Time) error {
 	s.credentials[user+":"+p] = append([]byte(nil), access...)
 	return nil
 }
+
 func (s *memoryStore) CreateSession(_ context.Context, key, user string, _ time.Time) error {
 	s.sessions[key] = s.users[user]
 	return nil
 }
+
 func (s *memoryStore) UserBySession(_ context.Context, key string) (User, error) {
 	item, ok := s.sessions[key]
 	if !ok {
@@ -63,11 +92,14 @@ func (s *memoryStore) UserBySession(_ context.Context, key string) (User, error)
 	}
 	return item, nil
 }
+
 func (s *memoryStore) DeleteSession(_ context.Context, key string) error {
 	delete(s.sessions, key)
 	return nil
 }
+
 func (s *memoryStore) ListCredentials(context.Context, string) ([]Credential, error) { return nil, nil }
+
 func (s *memoryStore) GetCredential(_ context.Context, user, p string) ([]byte, error) {
 	item, ok := s.credentials[user+":"+p]
 	if !ok {
@@ -75,8 +107,13 @@ func (s *memoryStore) GetCredential(_ context.Context, user, p string) ([]byte, 
 	}
 	return item, nil
 }
-func (s *memoryStore) DisconnectProvider(context.Context, string, string) error { return nil }
-func (s *memoryStore) DeleteRepository(context.Context, string, string) error   { return nil }
+
+func (s *memoryStore) DisconnectProvider(_ context.Context, user, p string) error {
+	delete(s.credentials, user+":"+p)
+	return nil
+}
+
+func (s *memoryStore) DeleteRepository(context.Context, string, string) error { return nil }
 
 type fixedProvider struct {
 	name       string
@@ -101,23 +138,88 @@ func (p fixedProvider) GetIssue(context.Context, provider.Token, string, int) (p
 	return provider.Issue{}, provider.ErrUnavailable
 }
 
-func TestOAuthStateIsProviderBoundAndOneTime(t *testing.T) {
+func TestRegisterAndLoginUseBcryptSessions(t *testing.T) {
 	store := newMemoryStore()
+	service, err := New(store, nil, []byte("01234567890123456789012345678901"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	user, session, err := service.Register(context.Background(), "Alice_01", "correct-horse")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if user.Username != "alice_01" || session == "" {
+		t.Fatalf("register result=(%+v,%q)", user, session)
+	}
+	if hash := store.passwords[user.ID]; hash == "" || hash == "correct-horse" || !strings.HasPrefix(hash, "$2") {
+		t.Fatalf("password hash was not bcrypt: %q", hash)
+	}
+	authenticated, err := service.Authenticate(context.Background(), session)
+	if err != nil || authenticated.ID != user.ID {
+		t.Fatalf("Authenticate()=(%+v,%v)", authenticated, err)
+	}
+	if _, _, err := service.Register(context.Background(), "ALICE_01", "another-password"); !errors.Is(err, ErrUsernameTaken) {
+		t.Fatalf("duplicate register error=%v", err)
+	}
+	loginUser, loginSession, err := service.Login(context.Background(), "aLiCe_01", "correct-horse")
+	if err != nil || loginUser.ID != user.ID || loginSession == "" {
+		t.Fatalf("Login()=(%+v,%q,%v)", loginUser, loginSession, err)
+	}
+	if _, _, err := service.Login(context.Background(), "alice_01", "wrong-password"); !errors.Is(err, ErrInvalidCredentials) {
+		t.Fatalf("wrong password error=%v", err)
+	}
+	if err := service.SignOut(context.Background(), loginSession); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.Authenticate(context.Background(), loginSession); !errors.Is(err, ErrInvalidSession) {
+		t.Fatalf("signed-out session error=%v", err)
+	}
+}
+
+func TestRegistrationValidatesUsernameAndPassword(t *testing.T) {
+	store := newMemoryStore()
+	service, err := New(store, nil, []byte("01234567890123456789012345678901"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, username := range []string{"ab", "-alice", "alice.name", strings.Repeat("a", 33)} {
+		if _, _, err := service.Register(context.Background(), username, "valid-password"); !errors.Is(err, ErrInvalidUsername) {
+			t.Errorf("username %q error=%v", username, err)
+		}
+	}
+	if _, _, err := service.Register(context.Background(), "alice", "short"); !errors.Is(err, ErrWeakPassword) {
+		t.Fatalf("short password error=%v", err)
+	}
+}
+
+func TestOAuthStateIsProviderAndUserBoundAndOneTime(t *testing.T) {
+	store := newMemoryStore()
+	store.users["local-user"] = User{ID: "local-user", Username: "alice"}
 	service, err := New(store, []provider.Client{fixedProvider{"gitlab", true}}, []byte("01234567890123456789012345678901"), true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, state, err := service.Start(context.Background(), "gitlab", "https://example.test/callback", "")
+	if _, _, err := service.StartLink(context.Background(), "gitlab", "https://example.test/callback", ""); !errors.Is(err, ErrInvalidState) {
+		t.Fatalf("start without local user error=%v", err)
+	}
+	_, state, err := service.StartLink(context.Background(), "gitlab", "https://example.test/callback", "local-user")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, _, err := service.Complete(context.Background(), "github", "code", state, "https://example.test/callback", ""); !errors.Is(err, ErrNotConfigured) {
+	if _, err := service.CompleteLink(context.Background(), "github", "code", state, "https://example.test/callback", "local-user"); !errors.Is(err, ErrNotConfigured) {
 		t.Fatalf("unknown provider error=%v", err)
 	}
-	if _, _, _, err := service.Complete(context.Background(), "gitlab", "code", state, "https://example.test/callback", ""); err != nil {
-		t.Fatalf("Complete() error=%v", err)
+	if _, err := service.CompleteLink(context.Background(), "gitlab", "code", state, "https://example.test/callback", "another-user"); !errors.Is(err, ErrInvalidState) {
+		t.Fatalf("mismatched user error=%v", err)
 	}
-	if _, _, _, err := service.Complete(context.Background(), "gitlab", "code", state, "https://example.test/callback", ""); !errors.Is(err, ErrInvalidState) {
+	_, state, err = service.StartLink(context.Background(), "gitlab", "https://example.test/callback", "local-user")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.CompleteLink(context.Background(), "gitlab", "code", state, "https://example.test/callback", "local-user"); err != nil {
+		t.Fatalf("CompleteLink() error=%v", err)
+	}
+	if _, err := service.CompleteLink(context.Background(), "gitlab", "code", state, "https://example.test/callback", "local-user"); !errors.Is(err, ErrInvalidState) {
 		t.Fatalf("replayed state error=%v", err)
 	}
 }
@@ -156,35 +258,31 @@ func TestEncryptionKeyRequiresThirtyTwoBytes(t *testing.T) {
 	}
 }
 
-func TestLinkingProviderDoesNotCreateLoginSessionAndSavesCiphertext(t *testing.T) {
+func TestLinkingAllProvidersDoesNotCreateLoginSessionAndSavesCiphertext(t *testing.T) {
 	store := newMemoryStore()
-	store.users["gitlab-user"] = User{ID: "gitlab-user", GitLabUserID: "42", Username: "tester"}
-	clients := []provider.Client{fixedProvider{"gitlab", true}, fixedProvider{"github", true}}
+	store.users["local-user"] = User{ID: "local-user", Username: "alice"}
+	clients := []provider.Client{
+		fixedProvider{"gitlab", true},
+		fixedProvider{"github", true},
+		fixedProvider{"gitee", true},
+	}
 	service, err := New(store, clients, []byte("01234567890123456789012345678901"), true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, state, err := service.Start(context.Background(), "github", "https://example.test/callback", "gitlab-user")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, _, _, err := service.Complete(context.Background(), "github", "code", state, "https://example.test/callback", "another-user"); !errors.Is(err, ErrInvalidState) {
-		t.Fatalf("mismatched link owner error=%v", err)
-	}
-	_, state, err = service.Start(context.Background(), "github", "https://example.test/callback", "gitlab-user")
-	if err != nil {
-		t.Fatal(err)
-	}
-	user, session, account, err := service.Complete(context.Background(), "github", "code", state, "https://example.test/callback", "gitlab-user")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if user.ID != "gitlab-user" || session != "" || account != "tester" {
-		t.Fatalf("link result=(%+v,%q,%q)", user, session, account)
-	}
-	ciphertext := store.credentials["gitlab-user:github"]
-	if len(ciphertext) == 0 || strings.Contains(string(ciphertext), "oauth-access") {
-		t.Fatalf("credential was not encrypted: %q", ciphertext)
+	for _, name := range []string{"gitlab", "github", "gitee"} {
+		_, state, err := service.StartLink(context.Background(), name, "https://example.test/callback", "local-user")
+		if err != nil {
+			t.Fatal(err)
+		}
+		account, err := service.CompleteLink(context.Background(), name, "code", state, "https://example.test/callback", "local-user")
+		if err != nil || account != "tester" {
+			t.Fatalf("%s link=(%q,%v)", name, account, err)
+		}
+		ciphertext := store.credentials["local-user:"+name]
+		if len(ciphertext) == 0 || strings.Contains(string(ciphertext), "oauth-access") {
+			t.Fatalf("%s credential was not encrypted: %q", name, ciphertext)
+		}
 	}
 	if len(store.sessions) != 0 {
 		t.Fatalf("linking created %d sessions", len(store.sessions))

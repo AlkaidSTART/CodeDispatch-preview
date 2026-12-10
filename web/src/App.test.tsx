@@ -135,7 +135,7 @@ test('toggles sidebar collapsed state via Zustand store', async () => {
   expect(useUiStore.getState().sidebarCollapsed).toBe(false)
 })
 
-test('renders standalone login route without the sidebar', async () => {
+test('renders standalone local login route without the sidebar', async () => {
   renderAtPath('/login')
 
   expect(
@@ -145,9 +145,127 @@ test('renders standalone login route without the sidebar', async () => {
     'src',
     '/logo.webp',
   )
+  expect(screen.getByLabelText('用户名')).toBeInTheDocument()
+  expect(screen.getByLabelText('密码')).toBeInTheDocument()
   expect(
     screen.queryByRole('navigation', { name: '主导航' }),
   ).not.toBeInTheDocument()
+})
+
+test('switches to the first-use account form', async () => {
+  const user = userEvent.setup()
+  renderAtPath('/login')
+
+  const firstUse = await screen.findByRole('button', { name: '首次使用' })
+  await user.click(firstUse)
+  expect(
+    screen.getByRole('heading', { name: '创建 CodeDispatch 账号' }),
+  ).toBeInTheDocument()
+  expect(screen.getByLabelText('确认密码')).toBeInTheDocument()
+  expect(
+    screen.getByRole('button', { name: '创建账号并登录' }),
+  ).toBeInTheDocument()
+})
+
+test('logs in with a local username and password', async () => {
+  const user = userEvent.setup()
+  let submitted: unknown
+  const fetchMock = vi
+    .spyOn(globalThis, 'fetch')
+    .mockImplementation(async (input, init) => {
+      const url = String(input)
+      if (url.endsWith('/auth/login') && init?.method === 'POST') {
+        submitted = JSON.parse(String(init.body)) as unknown
+        return Response.json({
+          code: 0,
+          message: 'ok',
+          data: { id: 'user-1', username: 'alice' },
+        })
+      }
+      throw new Error(`Unexpected request: ${url}`)
+    })
+
+  try {
+    renderAtPath('/login')
+    const form = await screen.findByRole('form', { name: '登录表单' })
+    await user.type(within(form).getByLabelText('用户名'), 'alice')
+    await user.type(within(form).getByLabelText('密码'), 'correct-horse')
+    await user.click(within(form).getByRole('button', { name: '登录' }))
+
+    expect(
+      await screen.findByRole('heading', { name: '待办中心' }),
+    ).toBeInTheDocument()
+    expect(submitted).toEqual({
+      username: 'alice',
+      password: 'correct-horse',
+    })
+  } finally {
+    fetchMock.mockRestore()
+  }
+})
+
+test('settings treats all three OAuth providers as integrations, not login', async () => {
+  const fetchMock = vi
+    .spyOn(globalThis, 'fetch')
+    .mockImplementation(async (input) => {
+      const url = String(input)
+      if (url.endsWith('/settings')) {
+        return Response.json({
+          code: 0,
+          message: 'ok',
+          data: {
+            providers: [
+              {
+                provider: 'gitlab',
+                name: 'GitLab',
+                configured: true,
+                connected: true,
+                account: 'gitlab-user',
+              },
+              {
+                provider: 'github',
+                name: 'GitHub',
+                configured: true,
+                connected: true,
+                account: 'github-user',
+              },
+              {
+                provider: 'gitee',
+                name: 'Gitee',
+                configured: true,
+                connected: false,
+              },
+            ],
+            llm: { configured: false },
+            policy: {
+              max_concurrent_runs: 2,
+              run_timeout_seconds: 900,
+              auto_retry_count: 2,
+            },
+          },
+        })
+      }
+      if (url.endsWith('/auth/me')) {
+        return Response.json({
+          code: 0,
+          message: 'ok',
+          data: { id: 'user-1', username: 'alice', providers: [] },
+        })
+      }
+      throw new Error(`Unexpected request: ${url}`)
+    })
+
+  try {
+    renderAtPath('/settings')
+    expect(await screen.findByText('@alice')).toBeInTheDocument()
+    expect(screen.getAllByRole('button', { name: '重新授权' })).toHaveLength(2)
+    expect(
+      screen.getByRole('button', { name: '连接 Gitee' }),
+    ).toBeInTheDocument()
+    expect(screen.queryByText('登录平台')).not.toBeInTheDocument()
+  } finally {
+    fetchMock.mockRestore()
+  }
 })
 
 test('loads a workflow plan and lets the user add and save a subtask', async () => {

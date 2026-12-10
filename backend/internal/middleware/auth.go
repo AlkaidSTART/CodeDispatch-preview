@@ -13,13 +13,13 @@ const UserIDKey = "authenticated-user-id"
 func RequireSession(service *auth.Service) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if service == nil {
-			response.Error(c, http.StatusServiceUnavailable, http.StatusServiceUnavailable, "OAuth 登录未配置")
+			response.Error(c, http.StatusServiceUnavailable, http.StatusServiceUnavailable, "账号服务未配置")
 			c.Abort()
 			return
 		}
 		cookie, err := c.Cookie("codedispatch_session")
 		if err != nil {
-			response.Error(c, http.StatusUnauthorized, http.StatusUnauthorized, "请先使用 GitLab 登录")
+			response.Error(c, http.StatusUnauthorized, http.StatusUnauthorized, "请先登录")
 			c.Abort()
 			return
 		}
