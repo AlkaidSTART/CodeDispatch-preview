@@ -20,3 +20,22 @@ func TestLegacyOwnershipAllowsConfiguredOwnerAndNoLegacyRows(t *testing.T) {
 		t.Fatalf("no legacy rows should require no claim: %v", err)
 	}
 }
+
+func TestLegacyOwnerMustExistAndMatchConfiguredGitLabIdentity(t *testing.T) {
+	for _, test := range []struct {
+		name, requestedUserID, configuredGitLabID, existingConfiguredUserID string
+		wantError                                                           bool
+	}{
+		{name: "configured account exists", requestedUserID: "user-1", configuredGitLabID: "gitlab-42", existingConfiguredUserID: "user-1"},
+		{name: "different account requests", requestedUserID: "user-2", configuredGitLabID: "gitlab-42", existingConfiguredUserID: "user-1", wantError: true},
+		{name: "configured account has not logged in", requestedUserID: "user-1", configuredGitLabID: "gitlab-42", wantError: true},
+		{name: "owner not configured", requestedUserID: "user-1", wantError: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			err := legacyOwnerMayClaim(test.requestedUserID, test.configuredGitLabID, test.existingConfiguredUserID)
+			if (err != nil) != test.wantError {
+				t.Fatalf("legacyOwnerMayClaim() error=%v, wantError=%v", err, test.wantError)
+			}
+		})
+	}
+}

@@ -16,9 +16,7 @@ The API stores user-owned repositories, Issue plans, and workflow layout in Post
 - `DELETE /api/v1/auth/{github|gitee}` disconnects a linked provider.
 - `POST /api/v1/auth/logout` signs out; a valid GitLab session and same-origin request are required.
 
-OAuth client credentials and the 32-byte `TOKEN_ENCRYPTION_KEY` are server environment settings. Generate the key from 32 random bytes, base64 encode it, and keep it stable across restarts. Linked provider tokens are AES-GCM encrypted before persistence and are never returned by the API. OAuth state is short-lived, single-use, and also tied to an HttpOnly browser cookie. GitHub/Gitee callbacks must retain the same GitLab session that initiated account linking.
-
-Before upgrading a database that already contains GitLab repositories or Issue plans, set `LEGACY_DATA_OWNER_GITLAB_USER_ID` to the intended GitLab account's numeric ID. On first authenticated data access, the backend assigns existing unowned GitLab rows to that account under an advisory transaction lock. If old rows exist and the setting is empty, data API reads fail with a configuration error rather than assigning them to an arbitrary user.
+OAuth client credentials and the 32-byte `TOKEN_ENCRYPTION_KEY` are server environment settings. Generate the key from 32 random bytes, base64 encode it, and keep it stable across restarts. Linked provider tokens are AES-GCM encrypted before persistence and are never returned by the API. OAuth state is short-lived, single-use, and also tied to an HttpOnly browser cookie. GitHub/Gitee callbacks must retain the same GitLab session that initiated account linking. Set `BACKEND_PUBLIC_URL` to the externally reachable backend origin (for local development, `http://localhost:8080`); register `${BACKEND_PUBLIC_URL}/api/v1/auth/{gitlab|github|gitee}/callback` in the matching OAuth app. Set `FRONTEND_URL` to the UI origin separately.
 
 For an existing installation with unowned GitLab rows, an administrator may set `LEGACY_DATA_OWNER_GITLAB_USER_ID` to the GitLab numeric user ID that should own those rows. The service assigns legacy rows only after that GitLab user exists and makes a request; other users cannot trigger or view the migration.
 
@@ -28,9 +26,9 @@ For an existing installation with unowned GitLab rows, an administrator may set 
 
 ## Issue plans
 
-`GET /api/v1/issues?status=DRAFT&limit=50&offset=0`
+`GET /api/v1/issues?provider=github&status=DRAFT&limit=50&offset=0`
 
-Optional `provider=gitlab|github|gitee` filters Issue sources.
+Optional `provider=gitlab|github|gitee` filters Issue sources before pagination.
 
 `status` is optional and accepts `DRAFT`, `PENDING_APPROVAL`, `RUNNING`, `PARTIAL_MERGED`, `COMPLETED`, or `CANCELLED`. `limit` defaults to 50 and is limited to 1–100. `offset` defaults to 0. The response contains `items`, `limit`, and `offset`; every item includes source `provider`, project path, provider project ID, and imported Issue metadata.
 

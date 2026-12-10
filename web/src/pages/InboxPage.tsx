@@ -1,5 +1,9 @@
 import { Link } from '@tanstack/react-router'
-import { ArrowRightIcon, CheckCircleIcon, ListChecksIcon } from '@phosphor-icons/react'
+import {
+  ArrowRightIcon,
+  CheckCircleIcon,
+  ListChecksIcon,
+} from '@phosphor-icons/react'
 import { PageContainer } from '../components/layout/PageContainer'
 
 export function InboxPage() {
@@ -24,9 +28,13 @@ export function InboxPage() {
             <ListChecksIcon size={19} />
           </span>
           <div>
-            <h2 className="text-[14px] font-medium text-neutral-950">当前可处理：拆分草案</h2>
+            <h2 className="text-[14px] font-medium text-neutral-950">
+              当前可处理：拆分草案
+            </h2>
             <p className="mt-1.5 max-w-2xl text-[12.5px] leading-relaxed text-neutral-500">
-              导入 Issue 后可以添加子任务、分配到任一已登记目标仓库、调整波次并保存草案。保存只记录计划，不会启动 Agent。
+              导入 Issue
+              后可以添加子任务、分配到任一已登记目标仓库、调整波次并保存草案。保存只记录计划，不会启动
+              Agent。
             </p>
           </div>
         </div>
@@ -36,9 +44,12 @@ export function InboxPage() {
         <span className="mx-auto mb-3 flex h-10 w-10 items-center justify-center rounded-full border border-neutral-200/80 bg-white text-neutral-500">
           <CheckCircleIcon size={20} />
         </span>
-        <p className="text-[14px] font-medium text-neutral-900">当前没有待处理的拆分草案</p>
+        <p className="text-[14px] font-medium text-neutral-900">
+          当前没有待处理的拆分草案
+        </p>
         <p className="mx-auto mt-1.5 max-w-lg text-[13px] text-neutral-500">
-          先连接代码平台并登记 Issue 仓库，再从任务编排导入需求。Agent 派发、CI、PR/MR 审查和合并卡口属于后续阶段。
+          先连接代码平台并登记 Issue 仓库，再从任务编排导入需求。Agent
+          派发、CI、PR/MR 审查和合并卡口属于后续阶段。
         </p>
       </section>
     </PageContainer>

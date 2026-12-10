@@ -105,11 +105,14 @@ export function SettingsPage() {
     setConnecting(provider)
     setError('')
     try {
-      const response = await fetch(`${API_BASE}/api/v1/auth/${provider}/start`, {
-        method: 'POST',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
-      })
+      const response = await fetch(
+        `${API_BASE}/api/v1/auth/${provider}/start`,
+        {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json' },
+        },
+      )
       const payload = (await response.json()) as {
         data?: { authorization_url: string }
         message?: string
@@ -188,7 +191,9 @@ export function SettingsPage() {
               ) : (
                 <button
                   type="button"
-                  disabled={!provider.configured || connecting === provider.provider}
+                  disabled={
+                    !provider.configured || connecting === provider.provider
+                  }
                   onClick={() => void connect(provider.provider)}
                   className={`inline-flex items-center gap-1.5 self-start rounded-lg px-3 py-1.5 text-[12px] font-medium ${provider.configured ? 'bg-neutral-950 text-white hover:bg-neutral-800 disabled:bg-neutral-300' : 'bg-neutral-100 text-neutral-400'}`}
                 >

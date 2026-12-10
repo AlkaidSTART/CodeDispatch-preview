@@ -79,6 +79,7 @@ test('opens issue detail route while keeping 任务编排 active in sidebar', as
           message: 'ok',
           data: {
             id: 'plan-101',
+            provider: 'gitlab',
             project_path: 'group/issues',
             issue_iid: 101,
             title: 'Improve customer portal',
@@ -143,6 +144,7 @@ test('loads a workflow plan and lets the user add and save a subtask', async () 
   const user = userEvent.setup()
   const plan = {
     id: 'plan-101',
+    provider: 'gitlab',
     project_path: 'group/issues',
     issue_iid: 101,
     title: 'Improve customer portal',
@@ -178,6 +180,7 @@ test('loads a workflow plan and lets the user add and save a subtask', async () 
             items: [
               {
                 id: 'repo-1',
+                provider: 'github',
                 name: 'Portal',
                 project_path: 'group/portal',
                 kind: 'business',

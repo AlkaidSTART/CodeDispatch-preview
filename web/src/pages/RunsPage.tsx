@@ -16,7 +16,8 @@ export function RunsPage() {
           当前未开放任务执行
         </p>
         <p className="mt-1.5 max-w-md text-[13px] text-neutral-500">
-          任务派发、CI/Webhook 同步和跨平台 PR/MR 会在后续 Provider 执行闭环阶段实现。
+          任务派发、CI/Webhook 同步和跨平台 PR/MR 会在后续 Provider
+          执行闭环阶段实现。
         </p>
       </section>
     </PageContainer>

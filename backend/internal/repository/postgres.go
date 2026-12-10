@@ -43,6 +43,13 @@ func legacyOwnershipError(ownerID, configuredOwnerID string, unclaimed int) erro
 	return nil
 }
 
+func legacyOwnerMayClaim(ownerID, configuredOwnerGitLabID, configuredOwnerID string) error {
+	if ownerID == "" || configuredOwnerGitLabID == "" || configuredOwnerID == "" || ownerID != configuredOwnerID {
+		return ErrLegacyOwnership
+	}
+	return nil
+}
+
 func (p *Postgres) claimLegacyRows(ctx context.Context, ownerID string) error {
 	configuredGitLabID := strings.TrimSpace(p.legacyOwnerGitLabUserID)
 	if ownerID == "" {
@@ -61,21 +68,21 @@ func (p *Postgres) claimLegacyRows(ctx context.Context, ownerID string) error {
 	if err := tx.QueryRowContext(ctx, `SELECT (SELECT COUNT(*) FROM repositories WHERE owner_id IS NULL AND provider='gitlab')+(SELECT COUNT(*) FROM issue_plans WHERE owner_id IS NULL AND provider='gitlab')`).Scan(&unclaimed); err != nil {
 		return err
 	}
-	if err := legacyOwnershipError(ownerID, "", unclaimed); unclaimed > 0 && configuredGitLabID == "" {
-		return err
-	}
 	if unclaimed == 0 {
 		return tx.Commit()
+	}
+	if err := legacyOwnershipError(ownerID, "", unclaimed); configuredGitLabID == "" {
+		return err
 	}
 	var configuredOwnerID string
 	err = tx.QueryRowContext(ctx, `SELECT id FROM users WHERE gitlab_user_id=$1`, configuredGitLabID).Scan(&configuredOwnerID)
 	if errors.Is(err, sql.ErrNoRows) {
-		return legacyOwnershipError(ownerID, "", unclaimed)
+		return legacyOwnerMayClaim(ownerID, configuredGitLabID, "")
 	}
 	if err != nil {
 		return err
 	}
-	if err := legacyOwnershipError(ownerID, configuredOwnerID, unclaimed); err != nil {
+	if err := legacyOwnerMayClaim(ownerID, configuredGitLabID, configuredOwnerID); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE repositories SET owner_id=$1 WHERE owner_id IS NULL AND provider='gitlab'`, configuredOwnerID); err != nil {

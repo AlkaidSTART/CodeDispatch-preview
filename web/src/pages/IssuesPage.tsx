@@ -141,7 +141,7 @@ export function IssuesPage() {
     <PageContainer
       title="任务编排"
       badge="GitLab · GitHub · Gitee"
-      description="从任一代码平台导入 Issue，再将拆分任务路由到 GitLab、GitHub 或 Gitee 上的独立目标仓库。"
+      description="从 GitLab、GitHub 或 Gitee 导入 Issue，整理拆分草案并独立选择跨平台目标仓库。保存草案不会派发 Agent。"
       actions={
         <button
           type="button"

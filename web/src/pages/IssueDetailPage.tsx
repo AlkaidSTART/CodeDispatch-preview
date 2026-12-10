@@ -431,10 +431,7 @@ export function IssueDetailPage() {
     <PageContainer
       title={plan ? `#${plan.issue_iid} ${plan.title}` : `Issue #${issueId}`}
       badge="拆分计划编辑"
-      description={
-        plan?.description ||
-        '拖动子任务调整顺序或执行波次，完成后保存拆分草案。保存不会派发 Agent。'
-      }
+      description={`${plan?.description ? `${plan.description} · ` : ''}编辑并保存跨平台拆分草案；保存不会派发 Agent。`}
       actions={
         <>
           {editable ? (
