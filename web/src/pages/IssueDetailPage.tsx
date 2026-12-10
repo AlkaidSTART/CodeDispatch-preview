@@ -107,14 +107,14 @@ function SortableTask({
     <article
       ref={setNodeRef}
       style={style}
-      className="rounded-xl border border-neutral-200 bg-white p-4 shadow-[0_1px_2px_rgba(0,0,0,0.03)]"
+      className="min-w-0 overflow-hidden rounded-xl border border-neutral-200 bg-white p-4 shadow-[0_1px_2px_rgba(0,0,0,0.03)]"
     >
-      <div className="mb-3 flex items-start gap-2">
+      <div className="mb-3 flex min-w-0 items-start gap-2">
         <button
           ref={setActivatorNodeRef}
           type="button"
           aria-label={`拖动${task.title || '未命名任务'}`}
-          className="mt-1 cursor-grab rounded p-1 text-neutral-400 hover:bg-neutral-100 hover:text-neutral-700 disabled:cursor-not-allowed"
+          className="mt-1 shrink-0 cursor-grab rounded p-1 text-neutral-400 hover:bg-neutral-100 hover:text-neutral-700 disabled:cursor-not-allowed"
           disabled={!editable}
           {...attributes}
           {...listeners}
@@ -144,7 +144,7 @@ function SortableTask({
               onChange={(event) =>
                 onChange({ ...task, repository_id: event.target.value })
               }
-              className="w-full rounded-md border border-neutral-200 bg-white px-2.5 py-2 text-[12px] text-neutral-700 outline-none focus:border-neutral-400 disabled:bg-neutral-50"
+              className="w-full min-w-0 max-w-full truncate rounded-md border border-neutral-200 bg-white px-2.5 py-2 text-[12px] text-neutral-700 outline-none focus:border-neutral-400 disabled:bg-neutral-50"
             >
               <option value="">选择目标仓库</option>
               {repositories.map((repository) => (
@@ -175,7 +175,7 @@ function SortableTask({
             type="button"
             aria-label={`删除${task.title || '未命名任务'}`}
             onClick={onRemove}
-            className="rounded-md p-1.5 text-neutral-400 transition hover:bg-red-50 hover:text-red-600"
+            className="shrink-0 rounded-md p-1.5 text-neutral-400 transition hover:bg-red-50 hover:text-red-600"
           >
             <TrashIcon size={15} />
           </button>
@@ -209,7 +209,7 @@ function WaveColumn({
     <section
       ref={setNodeRef}
       aria-label={`波次 ${wave}`}
-      className={`min-h-56 rounded-2xl border p-4 transition-colors ${isOver ? 'border-neutral-500 bg-neutral-100/80' : 'border-neutral-200/80 bg-[#FAFAFA]/70'}`}
+      className={`min-h-56 min-w-0 overflow-hidden rounded-2xl border p-4 transition-colors ${isOver ? 'border-neutral-500 bg-neutral-100/80' : 'border-neutral-200/80 bg-[#FAFAFA]/70'}`}
     >
       <header className="mb-4 flex items-center justify-between">
         <div>
@@ -458,7 +458,7 @@ export function IssueDetailPage() {
       {error ? (
         <div
           role="alert"
-          className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-[13px] text-red-700"
+          className="break-words rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-[13px] text-red-700"
         >
           {error}
         </div>
@@ -466,7 +466,7 @@ export function IssueDetailPage() {
       {notice ? (
         <div
           role="status"
-          className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-[13px] text-emerald-800"
+          className="break-words rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-[13px] text-emerald-800"
         >
           {notice}
         </div>
@@ -478,13 +478,18 @@ export function IssueDetailPage() {
       ) : plan ? (
         <>
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-neutral-200/80 bg-white px-4 py-3">
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[12px] text-neutral-600">
-              <span>
+            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-1 text-[12px] text-neutral-600">
+              <span
+                title={`${plan.provider.toUpperCase()} · ${plan.project_path} #${plan.issue_iid}`}
+                className="min-w-0 max-w-full truncate"
+              >
                 来源：{plan.provider.toUpperCase()} · {plan.project_path} #
                 {plan.issue_iid}
               </span>
-              <span>状态：{plan.status}</span>
-              <span>
+              <span className="shrink-0 whitespace-nowrap">
+                状态：{plan.status}
+              </span>
+              <span className="shrink-0 whitespace-nowrap">
                 {!editable
                   ? '计划已锁定'
                   : hasChanges
@@ -497,7 +502,7 @@ export function IssueDetailPage() {
                 href={plan.web_url}
                 target="_blank"
                 rel="noreferrer"
-                className="text-[12px] font-medium text-neutral-700 underline decoration-neutral-300 underline-offset-2 hover:text-neutral-950"
+                className="shrink-0 whitespace-nowrap text-[12px] font-medium text-neutral-700 underline decoration-neutral-300 underline-offset-2 hover:text-neutral-950"
               >
                 查看来源 Issue
               </a>

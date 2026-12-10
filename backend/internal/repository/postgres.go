@@ -210,7 +210,7 @@ func (p *Postgres) GetIssuePlan(ctx context.Context, ownerID, id string) (model.
 		return model.IssuePlan{}, err
 	}
 	var item model.IssuePlan
-	err := p.db.QueryRowContext(ctx, `SELECT id, COALESCE(owner_id, ''), provider, project_path, provider_project_id, issue_iid, title, description, gitlab_state, web_url, status, workflow_revision, created_at, updated_at FROM issue_plans WHERE owner_id=$2 AND (id = $1 OR (project_path || '#' || issue_iid::text) = $1 OR issue_iid::text = $1) ORDER BY CASE WHEN id = $1 THEN 0 WHEN (project_path || '#' || issue_iid::text) = $1 THEN 1 ELSE 2 END, updated_at DESC LIMIT 1`, id, ownerID).
+	err := p.db.QueryRowContext(ctx, `SELECT id, COALESCE(owner_id, ''), provider, project_path, provider_project_id, issue_iid, title, description, gitlab_state, web_url, status, workflow_revision, created_at, updated_at FROM issue_plans WHERE owner_id=$2 AND id = $1`, id, ownerID).
 		Scan(&item.ID, &item.OwnerID, &item.Provider, &item.ProjectPath, &item.ProviderProjectID, &item.IssueIID, &item.Title, &item.Description, &item.GitLabState, &item.WebURL, &item.Status, &item.WorkflowRevision, &item.CreatedAt, &item.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return model.IssuePlan{}, ErrNotFound
@@ -251,7 +251,7 @@ func (p *Postgres) SaveWorkflowLayout(ctx context.Context, ownerID, id string, e
 
 	var planID, status string
 	var revision int
-	err = tx.QueryRowContext(ctx, `SELECT id, status, workflow_revision FROM issue_plans WHERE owner_id=$2 AND (id = $1 OR (project_path || '#' || issue_iid::text) = $1 OR issue_iid::text = $1) ORDER BY CASE WHEN id = $1 THEN 0 WHEN (project_path || '#' || issue_iid::text) = $1 THEN 1 ELSE 2 END, updated_at DESC LIMIT 1 FOR UPDATE`, id, ownerID).Scan(&planID, &status, &revision)
+	err = tx.QueryRowContext(ctx, `SELECT id, status, workflow_revision FROM issue_plans WHERE owner_id=$2 AND id = $1 FOR UPDATE`, id, ownerID).Scan(&planID, &status, &revision)
 	if errors.Is(err, sql.ErrNoRows) {
 		return model.IssuePlan{}, ErrNotFound
 	}

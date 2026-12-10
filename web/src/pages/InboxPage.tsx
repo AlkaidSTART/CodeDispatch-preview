@@ -27,7 +27,7 @@ export function InboxPage() {
           <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-neutral-200/80 bg-[#FAFAFA] text-neutral-700">
             <ListChecksIcon size={19} />
           </span>
-          <div>
+          <div className="min-w-0">
             <h2 className="text-[14px] font-medium text-neutral-950">
               当前可处理：拆分草案
             </h2>

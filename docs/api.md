@@ -16,7 +16,13 @@ The API stores user-owned repositories, Issue plans, and workflow layout in Post
 - `DELETE /api/v1/auth/{github|gitee}` disconnects a linked provider.
 - `POST /api/v1/auth/logout` signs out; a valid GitLab session and same-origin request are required.
 
-OAuth client credentials and the 32-byte `TOKEN_ENCRYPTION_KEY` are server environment settings. Generate the key from 32 random bytes, base64 encode it, and keep it stable across restarts. Linked provider tokens are AES-GCM encrypted before persistence and are never returned by the API. OAuth state is short-lived, single-use, and also tied to an HttpOnly browser cookie. GitHub/Gitee callbacks must retain the same GitLab session that initiated account linking. Set `BACKEND_PUBLIC_URL` to the externally reachable backend origin (for local development, `http://localhost:8080`); register `${BACKEND_PUBLIC_URL}/api/v1/auth/{gitlab|github|gitee}/callback` in the matching OAuth app. Set `FRONTEND_URL` to the UI origin separately.
+OAuth client credentials and the 32-byte `TOKEN_ENCRYPTION_KEY` are server environment settings. Generate the key from 32 random bytes, base64 encode it, and keep it stable across restarts. Linked provider tokens are AES-GCM encrypted before persistence and are never returned by the API. OAuth state is short-lived, single-use, and also tied to an HttpOnly browser cookie. GitHub/Gitee callbacks must retain the same GitLab session that initiated account linking. Set `GITLAB_BASE_URL` to the GitLab instance root URL used for API/OAuth endpoints. Set `BACKEND_PUBLIC_URL` to the externally reachable backend origin, then register these callbacks in the matching OAuth apps:
+
+- GitLab `GITLAB_OAUTH_CLIENT_ID` / `GITLAB_OAUTH_CLIENT_SECRET`: `${BACKEND_PUBLIC_URL}/api/v1/auth/gitlab/callback`
+- GitHub `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET`: `${BACKEND_PUBLIC_URL}/api/v1/auth/github/callback`
+- Gitee `GITEE_CLIENT_ID` / `GITEE_CLIENT_SECRET`: `${BACKEND_PUBLIC_URL}/api/v1/auth/gitee/callback`
+
+Set `FRONTEND_URL` to the UI origin separately. For local development, use backend `http://localhost:8080` and frontend `http://localhost:5173`.
 
 For an existing installation with unowned GitLab rows, an administrator may set `LEGACY_DATA_OWNER_GITLAB_USER_ID` to the GitLab numeric user ID that should own those rows. The service assigns legacy rows only after that GitLab user exists and makes a request; other users cannot trigger or view the migration.
 
@@ -32,7 +38,7 @@ Optional `provider=gitlab|github|gitee` filters Issue sources before pagination.
 
 `status` is optional and accepts `DRAFT`, `PENDING_APPROVAL`, `RUNNING`, `PARTIAL_MERGED`, `COMPLETED`, or `CANCELLED`. `limit` defaults to 50 and is limited to 1–100. `offset` defaults to 0. The response contains `items`, `limit`, and `offset`; every item includes source `provider`, project path, provider project ID, and imported Issue metadata.
 
-`GET /api/v1/issues/{issueId}` accepts the plan UUID, provider Issue number, or `project/path#number`. Lookups are restricted to the signed-in user's plans.
+`GET /api/v1/issues/{issueId}` accepts the plan UUID. Use the returned plan ID for detail and draft-save calls so identical Issue numbers or project paths on different providers cannot be confused. Lookups are restricted to the signed-in user's plans.
 
 `POST /api/v1/issues/import`
 

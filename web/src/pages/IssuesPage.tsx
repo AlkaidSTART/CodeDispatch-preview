@@ -156,7 +156,7 @@ export function IssuesPage() {
       {error ? (
         <p
           role="alert"
-          className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-[13px] text-red-700"
+          className="break-words rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-[13px] text-red-700"
         >
           {error}
         </p>
@@ -182,21 +182,27 @@ export function IssuesPage() {
                 key={issue.id}
                 className="flex flex-col justify-between gap-3 px-6 py-4 sm:flex-row sm:items-center"
               >
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2">
-                    <span className="rounded-md border border-neutral-200 px-1.5 py-0.5 text-[10.5px] font-medium text-neutral-600">
+                <div className="min-w-0 flex-1">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <span className="shrink-0 whitespace-nowrap rounded-md border border-neutral-200 px-1.5 py-0.5 text-[10.5px] font-medium text-neutral-600">
                       {PROVIDER_NAMES[issue.provider] ?? issue.provider}
                     </span>
-                    <span className="text-[11px] font-mono text-neutral-400">
+                    <span
+                      title={`${issue.project_path} #${issue.issue_iid}`}
+                      className="min-w-0 truncate font-mono text-[11px] text-neutral-400"
+                    >
                       {issue.project_path} #{issue.issue_iid}
                     </span>
                   </div>
-                  <p className="mt-1.5 truncate text-[13.5px] font-medium text-neutral-900">
+                  <p
+                    title={issue.title}
+                    className="mt-1.5 truncate text-[13.5px] font-medium text-neutral-900"
+                  >
                     {issue.title}
                   </p>
                 </div>
-                <div className="flex items-center gap-3">
-                  <span className="rounded-full bg-neutral-100 px-2.5 py-1 text-[11px] text-neutral-600">
+                <div className="flex shrink-0 flex-wrap items-center gap-3">
+                  <span className="whitespace-nowrap rounded-full bg-neutral-100 px-2.5 py-1 text-[11px] text-neutral-600">
                     {issue.status}
                   </span>
                   <a
@@ -204,14 +210,14 @@ export function IssuesPage() {
                     target="_blank"
                     rel="noreferrer"
                     aria-label="打开来源 Issue"
-                    className="text-neutral-400 hover:text-neutral-800"
+                    className="shrink-0 text-neutral-400 hover:text-neutral-800"
                   >
                     <ArrowUpRightIcon size={16} />
                   </a>
                   <Link
                     to="/issues/$issueId"
                     params={{ issueId: issue.id }}
-                    className="text-[12px] font-medium text-neutral-700 hover:text-neutral-950"
+                    className="whitespace-nowrap text-[12px] font-medium text-neutral-700 hover:text-neutral-950"
                   >
                     查看编排
                   </Link>
@@ -249,7 +255,7 @@ export function IssuesPage() {
       </section>
       {open ? (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-neutral-950/25 px-4"
+          className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-neutral-950/25 p-4"
           role="presentation"
           onMouseDown={(event) => {
             if (event.target === event.currentTarget) setOpen(false)
@@ -259,10 +265,10 @@ export function IssuesPage() {
             role="dialog"
             aria-modal="true"
             aria-labelledby="import-issue-title"
-            className="w-full max-w-lg rounded-2xl border border-neutral-200 bg-white p-6 shadow-xl"
+            className="max-h-[calc(100vh-2rem)] w-full max-w-lg overflow-y-auto rounded-2xl border border-neutral-200 bg-white p-6 shadow-xl"
           >
-            <div className="flex items-start justify-between">
-              <div>
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
                 <h2
                   id="import-issue-title"
                   className="text-[16px] font-semibold text-neutral-950"
@@ -277,7 +283,7 @@ export function IssuesPage() {
                 type="button"
                 aria-label="关闭"
                 onClick={() => setOpen(false)}
-                className="rounded-md p-1 text-neutral-400 hover:bg-neutral-100"
+                className="shrink-0 rounded-md p-1 text-neutral-400 hover:bg-neutral-100"
               >
                 <XIcon size={17} />
               </button>

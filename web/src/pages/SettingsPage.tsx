@@ -135,7 +135,7 @@ export function SettingsPage() {
       {error ? (
         <p
           role="alert"
-          className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-[13px] text-red-700"
+          className="break-words rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-[13px] text-red-700"
         >
           {error}
         </p>
@@ -155,15 +155,26 @@ export function SettingsPage() {
               key={provider.provider}
               className="flex flex-col gap-3 px-5 py-4 sm:flex-row sm:items-center sm:justify-between"
             >
-              <div className="flex min-w-0 items-center gap-3">
+              <div className="flex min-w-0 flex-1 items-center gap-3">
                 <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-neutral-200 bg-[#FAFAFA] text-neutral-800">
                   <ProviderIcon provider={provider.provider} />
                 </span>
-                <div className="min-w-0">
-                  <h3 className="text-[13.5px] font-medium text-neutral-900">
+                <div className="min-w-0 flex-1">
+                  <h3 className="truncate text-[13.5px] font-medium text-neutral-900">
                     {provider.name}
                   </h3>
-                  <p className="mt-0.5 truncate text-[12px] text-neutral-500">
+                  <p
+                    title={
+                      provider.provider === 'gitlab'
+                        ? '工作台登录身份'
+                        : provider.connected
+                          ? `已连接 @${provider.account ?? ''}`
+                          : provider.configured
+                            ? '授权后可选择该平台 Issue 和仓库'
+                            : '需要管理员配置 OAuth Client ID / Secret'
+                    }
+                    className="mt-0.5 truncate text-[12px] text-neutral-500"
+                  >
                     {provider.provider === 'gitlab'
                       ? '工作台登录身份'
                       : provider.connected
@@ -175,7 +186,7 @@ export function SettingsPage() {
                 </div>
               </div>
               {provider.provider === 'gitlab' ? (
-                <span className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-[12px] font-medium text-emerald-700">
+                <span className="inline-flex shrink-0 items-center gap-1.5 self-start whitespace-nowrap rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-[12px] font-medium text-emerald-700 sm:self-center">
                   <PlugsConnectedIcon size={14} />
                   登录平台
                 </span>
@@ -183,7 +194,7 @@ export function SettingsPage() {
                 <button
                   type="button"
                   onClick={() => void disconnect(provider.provider)}
-                  className="inline-flex items-center gap-1.5 self-start rounded-lg border border-neutral-200 px-3 py-1.5 text-[12px] font-medium text-neutral-600 hover:bg-neutral-50"
+                  className="inline-flex shrink-0 items-center gap-1.5 self-start whitespace-nowrap rounded-lg border border-neutral-200 px-3 py-1.5 text-[12px] font-medium text-neutral-600 hover:bg-neutral-50 sm:self-center"
                 >
                   <SignOutIcon size={14} />
                   断开连接
@@ -195,7 +206,7 @@ export function SettingsPage() {
                     !provider.configured || connecting === provider.provider
                   }
                   onClick={() => void connect(provider.provider)}
-                  className={`inline-flex items-center gap-1.5 self-start rounded-lg px-3 py-1.5 text-[12px] font-medium ${provider.configured ? 'bg-neutral-950 text-white hover:bg-neutral-800 disabled:bg-neutral-300' : 'bg-neutral-100 text-neutral-400'}`}
+                  className={`inline-flex shrink-0 items-center gap-1.5 self-start whitespace-nowrap rounded-lg px-3 py-1.5 text-[12px] font-medium sm:self-center ${provider.configured ? 'bg-neutral-950 text-white hover:bg-neutral-800 disabled:bg-neutral-300' : 'bg-neutral-100 text-neutral-400'}`}
                 >
                   <LinkSimpleIcon size={14} />
                   {connecting === provider.provider
@@ -214,10 +225,10 @@ export function SettingsPage() {
       </section>
       <section className="rounded-2xl border border-neutral-200/80 bg-white p-5">
         <div className="flex items-start gap-3">
-          <span className="mt-0.5 text-neutral-500">
+          <span className="mt-0.5 shrink-0 text-neutral-500">
             <PlugsConnectedIcon size={18} />
           </span>
-          <div>
+          <div className="min-w-0">
             <h2 className="text-[14px] font-medium text-neutral-950">
               当前阶段支持范围
             </h2>
@@ -247,16 +258,16 @@ export function SettingsPage() {
             key={section.title}
             className="flex flex-col justify-between gap-4 rounded-2xl border border-neutral-200/80 bg-white p-5 sm:flex-row sm:items-center"
           >
-            <div>
+            <div className="min-w-0 flex-1">
               <h2 className="text-[14px] font-medium text-neutral-950">
                 {section.title}
               </h2>
-              <p className="mt-1.5 max-w-2xl text-[12.5px] leading-relaxed text-neutral-500">
+              <p className="mt-1.5 max-w-2xl break-words text-[12.5px] leading-relaxed text-neutral-500">
                 {section.description}
               </p>
             </div>
             <span
-              className={`inline-flex shrink-0 items-center rounded-lg border px-3 py-1.5 text-[12px] font-medium ${section.configured ? 'border-emerald-200 bg-emerald-50 text-emerald-700' : 'border-neutral-200 bg-[#FAFAFA] text-neutral-500'}`}
+              className={`inline-flex shrink-0 items-center self-start whitespace-nowrap rounded-lg border px-3 py-1.5 text-[12px] font-medium sm:self-center ${section.configured ? 'border-emerald-200 bg-emerald-50 text-emerald-700' : 'border-neutral-200 bg-[#FAFAFA] text-neutral-500'}`}
             >
               {section.configured ? '已配置' : '待配置'}
             </span>

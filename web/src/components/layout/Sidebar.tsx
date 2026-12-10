@@ -43,17 +43,17 @@ function SidebarContent({
         <Link
           to="/inbox"
           onClick={onNavigate}
-          className="group flex items-center gap-2.5 rounded-lg px-1.5 py-1 text-neutral-950 transition-colors hover:bg-neutral-200/45"
+          className="group flex min-w-0 items-center gap-2.5 rounded-lg px-1.5 py-1 text-neutral-950 transition-colors hover:bg-neutral-200/45"
         >
           <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-neutral-200/90 bg-white text-neutral-900 shadow-[0_1px_2px_rgba(0,0,0,0.04)]">
             <CommandIcon size={15} weight="bold" />
           </span>
           {!collapsed ? (
-            <div className="flex flex-col leading-none">
-              <span className="text-[13.5px] font-semibold tracking-tight text-neutral-950">
+            <div className="flex min-w-0 flex-col leading-none">
+              <span className="truncate whitespace-nowrap text-[13.5px] font-semibold tracking-tight text-neutral-950">
                 CodeDispatch
               </span>
-              <span className="mt-1 text-[10.5px] font-normal text-neutral-400">
+              <span className="mt-1 truncate whitespace-nowrap text-[10.5px] font-normal text-neutral-400">
                 AI 研发编排工作台
               </span>
             </div>
@@ -65,7 +65,7 @@ function SidebarContent({
             type="button"
             onClick={onCloseMobile}
             aria-label="关闭侧边栏"
-            className="flex h-7 w-7 items-center justify-center rounded-md text-neutral-400 transition-colors hover:bg-neutral-200/60 hover:text-neutral-800"
+            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-neutral-400 transition-colors hover:bg-neutral-200/60 hover:text-neutral-800"
           >
             <XIcon size={16} weight="regular" />
           </button>
@@ -75,7 +75,7 @@ function SidebarContent({
             onClick={toggleSidebar}
             aria-label="收起侧边栏"
             aria-expanded={!collapsed}
-            className="flex h-7 w-7 items-center justify-center rounded-md text-neutral-400 transition-colors hover:bg-neutral-200/60 hover:text-neutral-800"
+            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-neutral-400 transition-colors hover:bg-neutral-200/60 hover:text-neutral-800"
           >
             <SidebarSimpleIcon size={16} weight="regular" />
           </button>
@@ -182,10 +182,10 @@ function SidebarContent({
               : 'justify-between px-2.5 py-2'
           }`}
         >
-          <span className="flex items-center gap-2.5 truncate">
+          <span className="flex min-w-0 items-center gap-2.5">
             <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-500/85 ring-4 ring-emerald-500/10" />
             {!collapsed ? (
-              <span className="truncate font-medium text-neutral-700">
+              <span className="truncate whitespace-nowrap font-medium text-neutral-700">
                 账号与平台连接
               </span>
             ) : null}
@@ -238,7 +238,7 @@ export function Sidebar() {
               animate={{ x: 0 }}
               exit={{ x: -260 }}
               transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
-              className="relative z-10 h-full w-64 border-r border-neutral-200/80 shadow-xl"
+              className="relative z-10 h-full w-64 max-w-[85vw] border-r border-neutral-200/80 shadow-xl"
             >
               <SidebarContent
                 collapsed={false}

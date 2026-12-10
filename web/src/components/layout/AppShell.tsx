@@ -27,7 +27,7 @@ export function AppShell() {
           <span className="w-8" />
         </div>
 
-        <main className="flex-1 overflow-y-auto bg-white">
+        <main className="min-w-0 flex-1 overflow-x-hidden overflow-y-auto bg-white">
           <Outlet />
         </main>
       </div>

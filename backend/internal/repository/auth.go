@@ -91,6 +91,9 @@ func (p *Postgres) DisconnectProvider(ctx context.Context, userID, providerName 
 }
 
 func (p *Postgres) DeleteRepository(ctx context.Context, userID, repoID string) error {
+	if err := p.claimLegacyRows(ctx, userID); err != nil {
+		return err
+	}
 	result, err := p.db.ExecContext(ctx, `DELETE FROM repositories WHERE id=$1 AND owner_id=$2`, repoID, userID)
 	if err != nil {
 		return err

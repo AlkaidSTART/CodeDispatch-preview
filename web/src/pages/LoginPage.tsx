@@ -5,7 +5,7 @@ export function LoginPage() {
   const oauthFailed =
     new URLSearchParams(window.location.search).get('oauth') === 'failed'
   return (
-    <div className="flex min-h-screen w-full items-center justify-center bg-[#FAFAFA] px-6">
+    <div className="flex min-h-screen w-full items-center justify-center bg-[#FAFAFA] px-6 py-8">
       <motion.div
         initial={{ opacity: 0, y: 8 }}
         animate={{ opacity: 1, y: 0 }}
@@ -26,7 +26,7 @@ export function LoginPage() {
         {oauthFailed ? (
           <p
             role="alert"
-            className="mb-4 rounded-lg bg-red-50 px-3 py-2 text-[12.5px] text-red-700"
+            className="mb-4 break-words rounded-lg bg-red-50 px-3 py-2 text-[12.5px] text-red-700"
           >
             GitLab OAuth 登录失败，请检查授权配置后重试。
           </p>

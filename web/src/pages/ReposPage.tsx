@@ -131,28 +131,37 @@ export function ReposPage() {
               key={repo.id}
               className="flex flex-col justify-between gap-3 px-5 py-4 sm:flex-row sm:items-center"
             >
-              <div className="flex min-w-0 items-start gap-3">
+              <div className="flex min-w-0 flex-1 items-start gap-3">
                 <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-neutral-200 bg-white text-neutral-600">
                   <GitBranchIcon size={16} />
                 </span>
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-[13.5px] font-medium text-neutral-900">
+                <div className="min-w-0 flex-1">
+                  <div className="flex min-w-0 flex-wrap items-center gap-2">
+                    <span
+                      title={repo.name}
+                      className="min-w-0 truncate text-[13.5px] font-medium text-neutral-900"
+                    >
                       {repo.name}
                     </span>
-                    <span className="rounded-md border border-neutral-200 px-1.5 py-0.5 text-[10.5px] font-medium text-neutral-600">
+                    <span className="shrink-0 whitespace-nowrap rounded-md border border-neutral-200 px-1.5 py-0.5 text-[10.5px] font-medium text-neutral-600">
                       {repo.provider}
                     </span>
-                    <span className="rounded-md bg-neutral-100 px-1.5 py-0.5 text-[10.5px] text-neutral-500">
+                    <span className="shrink-0 whitespace-nowrap rounded-md bg-neutral-100 px-1.5 py-0.5 text-[10.5px] text-neutral-500">
                       {kindLabel}
                     </span>
                   </div>
-                  <p className="mt-1 font-mono text-[11.5px] text-neutral-500">
+                  <p
+                    title={`${repo.project_path}${repo.default_branch ? ` · ${repo.default_branch}` : ''}`}
+                    className="mt-1 truncate font-mono text-[11.5px] text-neutral-500"
+                  >
                     {repo.project_path}
                     {repo.default_branch ? ` · ${repo.default_branch}` : ''}
                   </p>
                   {repo.description ? (
-                    <p className="mt-1 line-clamp-1 text-[12px] text-neutral-400">
+                    <p
+                      title={repo.description}
+                      className="mt-1 line-clamp-1 break-words text-[12px] text-neutral-400"
+                    >
                       {repo.description}
                     </p>
                   ) : null}
@@ -162,7 +171,7 @@ export function ReposPage() {
                 href={repo.web_url}
                 target="_blank"
                 rel="noreferrer"
-                className="inline-flex items-center gap-1 self-start text-[12px] font-medium text-neutral-500 hover:text-neutral-900"
+                className="inline-flex shrink-0 items-center gap-1 self-start whitespace-nowrap text-[12px] font-medium text-neutral-500 hover:text-neutral-900 sm:self-center"
               >
                 打开仓库
                 <ArrowUpRightIcon size={14} />
@@ -197,7 +206,7 @@ export function ReposPage() {
       {error ? (
         <p
           role="alert"
-          className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-[13px] text-red-700"
+          className="break-words rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-[13px] text-red-700"
         >
           {error}
         </p>
@@ -214,7 +223,7 @@ export function ReposPage() {
       </section>
       {open ? (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-neutral-950/25 px-4"
+          className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-neutral-950/25 p-4"
           role="presentation"
           onMouseDown={(event) => {
             if (event.target === event.currentTarget) setOpen(false)
@@ -224,10 +233,10 @@ export function ReposPage() {
             role="dialog"
             aria-modal="true"
             aria-labelledby="register-repo-title"
-            className="w-full max-w-lg rounded-2xl border border-neutral-200 bg-white p-6 shadow-xl"
+            className="max-h-[calc(100vh-2rem)] w-full max-w-lg overflow-y-auto rounded-2xl border border-neutral-200 bg-white p-6 shadow-xl"
           >
-            <div className="flex items-start justify-between">
-              <div>
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
                 <h2
                   id="register-repo-title"
                   className="text-[16px] font-semibold text-neutral-950"
@@ -242,7 +251,7 @@ export function ReposPage() {
                 type="button"
                 aria-label="关闭"
                 onClick={() => setOpen(false)}
-                className="rounded-md p-1 text-neutral-400 hover:bg-neutral-100"
+                className="shrink-0 rounded-md p-1 text-neutral-400 hover:bg-neutral-100"
               >
                 <XIcon size={17} />
               </button>
