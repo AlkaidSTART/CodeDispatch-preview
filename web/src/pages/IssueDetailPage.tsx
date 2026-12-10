@@ -37,6 +37,7 @@ type Subtask = WorkflowTask
 
 interface IssuePlan {
   id: string
+  provider: string
   project_path: string
   issue_iid: number
   title: string
@@ -50,6 +51,7 @@ interface IssuePlan {
 
 interface Repository {
   id: string
+  provider: string
   name: string
   project_path: string
   kind: string
@@ -147,7 +149,8 @@ function SortableTask({
               <option value="">选择目标仓库</option>
               {repositories.map((repository) => (
                 <option key={repository.id} value={repository.id}>
-                  {repository.name} · {repository.project_path}
+                  {repository.provider.toUpperCase()} · {repository.name} ·{' '}
+                  {repository.project_path}
                 </option>
               ))}
             </select>
@@ -430,7 +433,7 @@ export function IssueDetailPage() {
       badge="拆分计划编辑"
       description={
         plan?.description ||
-        '拖动子任务调整顺序或执行波次，完成后保存拆分计划。'
+        '拖动子任务调整顺序或执行波次，完成后保存拆分草案。保存不会派发 Agent。'
       }
       actions={
         <>
@@ -480,7 +483,8 @@ export function IssueDetailPage() {
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-neutral-200/80 bg-white px-4 py-3">
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[12px] text-neutral-600">
               <span>
-                来源：{plan.project_path} #{plan.issue_iid}
+                来源：{plan.provider.toUpperCase()} · {plan.project_path} #
+                {plan.issue_iid}
               </span>
               <span>状态：{plan.status}</span>
               <span>
@@ -498,7 +502,7 @@ export function IssueDetailPage() {
                 rel="noreferrer"
                 className="text-[12px] font-medium text-neutral-700 underline decoration-neutral-300 underline-offset-2 hover:text-neutral-950"
               >
-                查看 GitLab Issue
+                查看来源 Issue
               </a>
             ) : null}
           </div>

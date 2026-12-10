@@ -153,7 +153,10 @@ func (h *ProviderAPI) ImportIssue(c *gin.Context) {
 		return
 	}
 	item, created, err := h.app.ImportProviderIssue(c.Request.Context(), req.Provider, req.ProjectPath, req.IID)
-	if errors.Is(err, repository.ErrLegacyOwnership) { response.Error(c,http.StatusServiceUnavailable,http.StatusServiceUnavailable,"请先配置并登录 LEGACY_DATA_OWNER_GITLAB_USER_ID 对应账号");return }
+	if errors.Is(err, repository.ErrLegacyOwnership) {
+		response.Error(c, http.StatusServiceUnavailable, http.StatusServiceUnavailable, "请先配置并登录 LEGACY_DATA_OWNER_GITLAB_USER_ID 对应账号")
+		return
+	}
 	if errors.Is(err, service.ErrInvalid) {
 		response.BadRequest(c, "Issue 导入参数无效")
 		return
@@ -191,7 +194,10 @@ func (h *ProviderAPI) RegisterRepository(c *gin.Context) {
 		return
 	}
 	repo, err := h.app.RegisterProviderRepository(c.Request.Context(), req.Provider, req.Kind, req.ProjectPath, req.Description, req.TechStack, req.AgentImage)
-	if errors.Is(err, repository.ErrLegacyOwnership) { response.Error(c,http.StatusServiceUnavailable,http.StatusServiceUnavailable,"请先配置并登录 LEGACY_DATA_OWNER_GITLAB_USER_ID 对应账号");return }
+	if errors.Is(err, repository.ErrLegacyOwnership) {
+		response.Error(c, http.StatusServiceUnavailable, http.StatusServiceUnavailable, "请先配置并登录 LEGACY_DATA_OWNER_GITLAB_USER_ID 对应账号")
+		return
+	}
 	if errors.Is(err, service.ErrInvalid) {
 		response.BadRequest(c, "仓库登记参数无效")
 		return
@@ -237,7 +243,10 @@ func (h *ProviderAPI) Disconnect(c *gin.Context) {
 func (h *ProviderAPI) RemoveRepository(c *gin.Context) {
 	userID, _ := c.Get(middleware.UserIDKey)
 	err := h.app.DeleteRepository(c.Request.Context(), userID.(string), c.Param("repoId"))
-	if errors.Is(err,repository.ErrLegacyOwnership){response.Error(c,http.StatusServiceUnavailable,http.StatusServiceUnavailable,"请先完成旧 GitLab 数据归属迁移");return}
+	if errors.Is(err, repository.ErrLegacyOwnership) {
+		response.Error(c, http.StatusServiceUnavailable, http.StatusServiceUnavailable, "请先完成旧 GitLab 数据归属迁移")
+		return
+	}
 	if errors.Is(err, service.ErrNotFound) {
 		response.Error(c, http.StatusNotFound, http.StatusNotFound, "仓库不存在")
 		return

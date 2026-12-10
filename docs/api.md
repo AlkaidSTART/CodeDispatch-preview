@@ -6,15 +6,15 @@ All endpoints return the standard envelope:
 {"code":0,"message":"ok","data":{},"request_id":"..."}
 ```
 
-The API stores user-owned repositories, Issue plans, and workflow layout in PostgreSQL. SQL migrations run at service startup. Except OAuth start/callback, liveness, and sign-out endpoints, API calls require the `codedispatch_session` cookie issued by GitLab OAuth login. The UI calls the API with credentials enabled.
+The API stores user-owned repositories, Issue plans, and workflow layout in PostgreSQL. SQL migrations run at service startup. Except OAuth start/callback and liveness, API calls require the `codedispatch_session` cookie issued by GitLab OAuth login. State-changing routes check same-origin request metadata.
 
 ## Authentication and platform connections
 
-- `GET /api/v1/auth/{gitlab|github|gitee}/start` starts OAuth. GitLab establishes the workbench identity; GitHub and Gitee are linked to that signed-in user.
+- `GET /api/v1/auth/gitlab/start` starts login and redirects to GitLab. `POST /api/v1/auth/{github|gitee}/start` starts an authenticated account link and returns an `authorization_url`; the browser follows that URL to provider consent.
 - `GET /api/v1/auth/{gitlab|github|gitee}/callback` handles OAuth callbacks.
 - `GET /api/v1/auth/me` returns the signed-in user and linked provider identities.
 - `DELETE /api/v1/auth/{github|gitee}` disconnects a linked provider.
-- `POST /api/v1/auth/logout` signs out.
+- `POST /api/v1/auth/logout` signs out; a valid GitLab session and same-origin request are required.
 
 OAuth client credentials and the 32-byte `TOKEN_ENCRYPTION_KEY` are server environment settings. Generate the key from 32 random bytes, base64 encode it, and keep it stable across restarts. Linked provider tokens are AES-GCM encrypted before persistence and are never returned by the API. OAuth state is short-lived, single-use, and also tied to an HttpOnly browser cookie. GitHub/Gitee callbacks must retain the same GitLab session that initiated account linking.
 
@@ -30,6 +30,8 @@ For an existing installation with unowned GitLab rows, an administrator may set 
 
 `GET /api/v1/issues?status=DRAFT&limit=50&offset=0`
 
+Optional `provider=gitlab|github|gitee` filters Issue sources.
+
 `status` is optional and accepts `DRAFT`, `PENDING_APPROVAL`, `RUNNING`, `PARTIAL_MERGED`, `COMPLETED`, or `CANCELLED`. `limit` defaults to 50 and is limited to 1–100. `offset` defaults to 0. The response contains `items`, `limit`, and `offset`; every item includes source `provider`, project path, provider project ID, and imported Issue metadata.
 
 `GET /api/v1/issues/{issueId}` accepts the plan UUID, provider Issue number, or `project/path#number`. Lookups are restricted to the signed-in user's plans.
@@ -42,7 +44,7 @@ For an existing installation with unowned GitLab rows, an administrator may set 
 
 The provider must be connected to the signed-in GitLab user, and the source project must first be registered with `kind: "issue"`. The service fetches the Issue from the selected provider and creates a user-owned `DRAFT` plan. Repeating an import is idempotent.
 
-`PUT /api/v1/issues/{issueId}/plan` saves the subtask layout for an editable (`DRAFT` or `PENDING_APPROVAL`) plan.
+`PUT /api/v1/issues/{issueId}/plan` saves the draft subtask layout for an editable (`DRAFT` or `PENDING_APPROVAL`) plan. It never dispatches an Agent or Runner job.
 
 ```json
 {

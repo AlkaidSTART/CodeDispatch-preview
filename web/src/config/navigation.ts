@@ -31,7 +31,7 @@ export const SIDEBAR_SECTIONS: NavSection[] = [
       {
         to: '/inbox',
         label: '待办中心',
-        description: '拆分确认与合并审查卡口',
+        description: '已导入需求与待保存草案',
         icon: TrayIcon,
       },
       {
@@ -61,7 +61,7 @@ export const SIDEBAR_SECTIONS: NavSection[] = [
       {
         to: '/settings',
         label: '系统设置',
-        description: 'GitLab 接入、LLM 网关与策略',
+        description: '平台连接、LLM 网关与策略',
         icon: SlidersHorizontalIcon,
       },
     ],

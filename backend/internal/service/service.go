@@ -5,7 +5,6 @@ import (
 	"errors"
 	"net/url"
 	"sort"
-	"strconv"
 	"strings"
 
 	"codedispatch-preview/internal/auth"
@@ -27,6 +26,7 @@ type Store interface {
 	ListRepositories(context.Context, string) ([]model.Repository, error)
 	CreateRepository(context.Context, model.Repository) (model.Repository, error)
 	ListIssuePlans(context.Context, string, string, int, int) ([]model.IssuePlan, error)
+	ListIssuePlansByProvider(context.Context, string, string, string, int, int) ([]model.IssuePlan, error)
 	GetIssuePlan(context.Context, string, string) (model.IssuePlan, error)
 	ImportIssue(context.Context, model.IssuePlan) (model.IssuePlan, bool, error)
 	SaveWorkflowLayout(context.Context, string, string, int, []model.Subtask) (model.IssuePlan, error)
@@ -182,9 +182,16 @@ func (a *App) ListIssuePlans(ctx context.Context, status string, limit, offset i
 	return a.store.ListIssuePlans(ctx, auth.UserID(ctx), status, limit, offset)
 }
 func (a *App) ListIssuePlansByProvider(ctx context.Context, providerName, status string, limit, offset int) ([]model.IssuePlan, error) {
-	if !validProvider(providerName) { return nil,ErrInvalid }
-	items,err:=a.ListIssuePlans(ctx,status,limit,offset);if err!=nil{return nil,err}
-	filtered:=make([]model.IssuePlan,0,len(items));for _,item:=range items {if item.Provider==providerName {filtered=append(filtered,item)}};return filtered,nil
+	if !validProvider(providerName) {
+		return nil, ErrInvalid
+	}
+	if status != "" && !validPlanStatus(status) {
+		return nil, ErrInvalid
+	}
+	if limit < 1 || limit > 100 || offset < 0 {
+		return nil, ErrInvalid
+	}
+	return a.store.ListIssuePlansByProvider(ctx, auth.UserID(ctx), providerName, status, limit, offset)
 }
 func (a *App) GetIssuePlan(ctx context.Context, id string) (model.IssuePlan, error) {
 	if strings.TrimSpace(id) == "" {
@@ -273,14 +280,14 @@ func (a *App) Settings() model.Settings {
 	return settings
 }
 
-func (a *App) SettingsForUser(ctx context.Context) (model.Settings,error) {
+func (a *App) SettingsForUser(ctx context.Context) (model.Settings, error) {
 	settings := a.Settings()
 	if auth.UserID(ctx) == "" {
-		return settings,nil
+		return settings, nil
 	}
 	linked, err := a.store.ListCredentials(ctx, auth.UserID(ctx))
 	if err != nil {
-		return settings,err
+		return settings, err
 	}
 	for _, credential := range linked {
 		for i := range settings.Providers {
@@ -290,7 +297,7 @@ func (a *App) SettingsForUser(ctx context.Context) (model.Settings,error) {
 			}
 		}
 	}
-	return settings,nil
+	return settings, nil
 }
 
 func safeBaseURL(value string) string {

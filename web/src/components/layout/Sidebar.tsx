@@ -175,7 +175,7 @@ function SidebarContent({
         <Link
           to="/login"
           onClick={onNavigate}
-          title={collapsed ? 'GitLab 账号登录' : undefined}
+          title={collapsed ? '账号与平台连接' : undefined}
           className={`flex items-center rounded-lg text-[12.5px] text-neutral-500 transition-colors hover:bg-neutral-200/50 hover:text-neutral-900 ${
             collapsed
               ? 'h-9 justify-center px-0'
@@ -186,7 +186,7 @@ function SidebarContent({
             <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-500/85 ring-4 ring-emerald-500/10" />
             {!collapsed ? (
               <span className="truncate font-medium text-neutral-700">
-                GitLab CE · 已就绪
+                账号与平台连接
               </span>
             ) : null}
           </span>

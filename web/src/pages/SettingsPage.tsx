@@ -81,6 +81,7 @@ export function SettingsPage() {
     const response = await fetch(`${API_BASE}/api/v1/auth/${provider}`, {
       method: 'DELETE',
       credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
     })
     if (!response.ok) {
       setError('断开平台连接失败')
@@ -107,6 +108,7 @@ export function SettingsPage() {
       const response = await fetch(`${API_BASE}/api/v1/auth/${provider}/start`, {
         method: 'POST',
         credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
       })
       const payload = (await response.json()) as {
         data?: { authorization_url: string }

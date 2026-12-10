@@ -2,40 +2,87 @@ package service
 
 import (
 	"context"
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
-	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"codedispatch-preview/internal/auth"
 	"codedispatch-preview/internal/config"
 	"codedispatch-preview/internal/model"
+	"codedispatch-preview/internal/provider"
 	"codedispatch-preview/internal/repository"
 )
+
+const testEncryptionKey = "01234567890123456789012345678901"
+
+type storedOAuthState struct {
+	provider, purpose, userID string
+	expires                   time.Time
+}
+
+type storedCredential struct {
+	providerUserID, account string
+	access                  []byte
+}
 
 type memoryStore struct {
 	repositories []model.Repository
 	plans        map[string]model.IssuePlan
+	imported     map[string]string
+	states       map[string]storedOAuthState
+	users        map[string]auth.User
+	sessions     map[string]string
+	credentials  map[string]storedCredential
 }
 
-func (s *memoryStore) ListRepositories(context.Context, string) ([]model.Repository, error) {
-	return append([]model.Repository{}, s.repositories...), nil
+func (s *memoryStore) ListRepositories(_ context.Context, ownerID string) ([]model.Repository, error) {
+	items := make([]model.Repository, 0, len(s.repositories))
+	for _, item := range s.repositories {
+		if item.OwnerID == ownerID {
+			items = append(items, item)
+		}
+	}
+	return items, nil
 }
 func (s *memoryStore) CreateRepository(_ context.Context, item model.Repository) (model.Repository, error) {
 	for _, existing := range s.repositories {
-		if existing.ProjectPath == item.ProjectPath {
+		if existing.OwnerID == item.OwnerID && existing.Provider == item.Provider && existing.ProjectPath == item.ProjectPath {
 			return model.Repository{}, repository.ErrConflict
 		}
 	}
 	s.repositories = append(s.repositories, item)
 	return item, nil
 }
-func (s *memoryStore) ListIssuePlans(context.Context, string, string, int, int) ([]model.IssuePlan, error) {
-	return []model.IssuePlan{}, nil
+func (s *memoryStore) ListIssuePlans(_ context.Context, ownerID, status string, limit, offset int) ([]model.IssuePlan, error) {
+	return s.listIssuePlans(ownerID, "", status, limit, offset), nil
+}
+func (s *memoryStore) ListIssuePlansByProvider(_ context.Context, ownerID, providerName, status string, limit, offset int) ([]model.IssuePlan, error) {
+	return s.listIssuePlans(ownerID, providerName, status, limit, offset), nil
+}
+func (s *memoryStore) listIssuePlans(ownerID, providerName, status string, limit, offset int) []model.IssuePlan {
+	items := make([]model.IssuePlan, 0)
+	for _, item := range s.plans {
+		if item.OwnerID == ownerID && (providerName == "" || item.Provider == providerName) && (status == "" || item.Status == status) {
+			items = append(items, item)
+		}
+	}
+	if offset >= len(items) {
+		return []model.IssuePlan{}
+	}
+	items = items[offset:]
+	if len(items) > limit {
+		items = items[:limit]
+	}
+	return items
 }
 func (s *memoryStore) GetIssuePlan(_ context.Context, _ string, id string) (model.IssuePlan, error) {
 	item, ok := s.plans[id]
@@ -45,11 +92,12 @@ func (s *memoryStore) GetIssuePlan(_ context.Context, _ string, id string) (mode
 	return item, nil
 }
 func (s *memoryStore) ImportIssue(_ context.Context, item model.IssuePlan) (model.IssuePlan, bool, error) {
-	key := fmt.Sprintf("%s#%d", item.ProjectPath, item.IssueIID)
-	if prior, ok := s.plans[key]; ok {
-		return prior, false, nil
+	key := fmt.Sprintf("%s|%s|%s|%d", item.OwnerID, item.Provider, item.ProviderProjectID, item.IssueIID)
+	if id, ok := s.imported[key]; ok {
+		return s.plans[id], false, nil
 	}
-	s.plans[key] = item
+	s.imported[key] = item.ID
+	s.plans[item.ID] = item
 	return item, true, nil
 }
 func (s *memoryStore) SaveWorkflowLayout(_ context.Context, _ string, id string, revision int, tasks []model.Subtask) (model.IssuePlan, error) {
@@ -65,14 +113,35 @@ func (s *memoryStore) SaveWorkflowLayout(_ context.Context, _ string, id string,
 	s.plans[id] = plan
 	return plan, nil
 }
-func (s *memoryStore) ListCredentials(context.Context, string) ([]auth.Credential, error) {
-	return []auth.Credential{}, nil
+func (s *memoryStore) ListCredentials(_ context.Context, userID string) ([]auth.Credential, error) {
+	items := make([]auth.Credential, 0)
+	for key, value := range s.credentials {
+		if strings.HasPrefix(key, userID+"|") {
+			items = append(items, auth.Credential{Provider: strings.TrimPrefix(key, userID+"|"), ProviderUserID: value.providerUserID, Account: value.account})
+		}
+	}
+	return items, nil
 }
-func (s *memoryStore) GetCredential(context.Context, string, string) ([]byte, error) {
-	return nil, auth.ErrNotConfigured
+func (s *memoryStore) GetCredential(_ context.Context, userID, providerName string) ([]byte, error) {
+	credential, ok := s.credentials[userID+"|"+providerName]
+	if !ok {
+		return nil, auth.ErrNotConfigured
+	}
+	return append([]byte(nil), credential.access...), nil
 }
-func (s *memoryStore) DeleteRepository(context.Context, string, string) error   { return nil }
-func (s *memoryStore) DisconnectProvider(context.Context, string, string) error { return nil }
+func (s *memoryStore) DeleteRepository(_ context.Context, userID, repoID string) error {
+	for i, item := range s.repositories {
+		if item.OwnerID == userID && item.ID == repoID {
+			s.repositories = append(s.repositories[:i], s.repositories[i+1:]...)
+			return nil
+		}
+	}
+	return repository.ErrNotFound
+}
+func (s *memoryStore) DisconnectProvider(_ context.Context, userID, providerName string) error {
+	delete(s.credentials, userID+"|"+providerName)
+	return nil
+}
 func (s *memoryStore) InboxSummary(context.Context, string) (model.InboxSummary, error) {
 	return model.InboxSummary{}, nil
 }
@@ -80,15 +149,99 @@ func (s *memoryStore) RunsSummary(_ context.Context, _ string, cap int) (model.R
 	return model.RunsSummary{ConcurrencyCap: cap, ActiveRuns: []model.ActiveRun{}}, nil
 }
 
+func (s *memoryStore) SaveOAuthState(_ context.Context, stateHash, providerName, purpose, userID string, expires time.Time) error {
+	s.states[stateHash] = storedOAuthState{provider: providerName, purpose: purpose, userID: userID, expires: expires}
+	return nil
+}
+func (s *memoryStore) ConsumeOAuthState(_ context.Context, stateHash, providerName string) (string, string, error) {
+	state, ok := s.states[stateHash]
+	delete(s.states, stateHash)
+	if !ok || state.provider != providerName || time.Now().After(state.expires) {
+		return "", "", auth.ErrInvalidState
+	}
+	return state.userID, state.purpose, nil
+}
+func (s *memoryStore) UpsertUser(_ context.Context, identity provider.Identity) (auth.User, error) {
+	user := auth.User{ID: identity.ID, GitLabUserID: identity.ID, Username: identity.Username, Email: identity.Email}
+	s.users[user.ID] = user
+	return user, nil
+}
+func (s *memoryStore) SaveCredential(_ context.Context, userID, providerName string, identity provider.Identity, access, _ []byte, _ *time.Time) error {
+	s.credentials[userID+"|"+providerName] = storedCredential{providerUserID: identity.ID, account: identity.Username, access: append([]byte(nil), access...)}
+	return nil
+}
+func (s *memoryStore) CreateSession(_ context.Context, tokenHash, userID string, _ time.Time) error {
+	s.sessions[tokenHash] = userID
+	return nil
+}
+func (s *memoryStore) UserBySession(_ context.Context, tokenHash string) (auth.User, error) {
+	userID, ok := s.sessions[tokenHash]
+	if !ok {
+		return auth.User{}, auth.ErrInvalidSession
+	}
+	return s.users[userID], nil
+}
+func (s *memoryStore) DeleteSession(_ context.Context, tokenHash string) error {
+	delete(s.sessions, tokenHash)
+	return nil
+}
+
 func configuredApp(t *testing.T, baseURL string) (*App, *memoryStore) {
 	t.Helper()
-	store := &memoryStore{plans: map[string]model.IssuePlan{}}
+	store := newMemoryStore()
 	cfg := &config.Config{
 		GitLab: config.GitLabConfig{BaseURL: baseURL, AdminToken: "admin-secret", OAuthClientID: "client-id", OAuthClientSecret: "client-secret"},
+		GitHub: config.OAuthProviderConfig{ClientID: "github-client", ClientSecret: "github-secret", BaseURL: "https://api.github.com"},
+		Gitee:  config.OAuthProviderConfig{ClientID: "gitee-client", ClientSecret: "gitee-secret", BaseURL: "https://gitee.com/api/v5"},
 		LLM:    config.LLMConfig{BaseURL: "https://llm.internal", APIKey: "llm-secret", DefaultModel: "split-model"},
 		Policy: config.PolicyConfig{MaxConcurrentRuns: 4, RunTimeoutSeconds: 900, AutoRetryCount: 2},
 	}
 	return New(store, NewGitLabClient(baseURL, cfg.GitLab.AdminToken), cfg), store
+}
+
+func newMemoryStore() *memoryStore {
+	return &memoryStore{plans: map[string]model.IssuePlan{}, imported: map[string]string{}, states: map[string]storedOAuthState{}, users: map[string]auth.User{}, sessions: map[string]string{}, credentials: map[string]storedCredential{}}
+}
+
+func encryptTestToken(t *testing.T, value string) []byte {
+	t.Helper()
+	block, err := aes.NewCipher([]byte(testEncryptionKey))
+	if err != nil {
+		t.Fatal(err)
+	}
+	gcm, err := cipher.NewGCM(block)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nonce := make([]byte, gcm.NonceSize())
+	if _, err := io.ReadFull(rand.Reader, nonce); err != nil {
+		t.Fatal(err)
+	}
+	return append(nonce, gcm.Seal(nil, nonce, []byte(value), nil)...)
+}
+
+func configuredProvider(t *testing.T, app *App, store *memoryStore, name, apiURL string, client *http.Client) context.Context {
+	t.Helper()
+	var oauthURL string
+	switch name {
+	case "github":
+		oauthURL = "https://github.com"
+	case "gitee":
+		oauthURL = "https://gitee.com"
+	default:
+		oauthURL = apiURL
+	}
+	app.providers[name] = provider.NewTestClient(name, apiURL, oauthURL, "client-id", "client-secret", client)
+	key, err := auth.EncryptionKey(testEncryptionKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app.auth, err = auth.New(store, app.ProviderClients(), key, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.credentials["user-1|"+name] = storedCredential{providerUserID: "provider-user", account: "linked-user", access: encryptTestToken(t, "provider-token")}
+	return auth.WithUserID(context.Background(), "user-1")
 }
 
 func TestGitLabClientFetchesEncodedProjectAndUsesPrivateTokenHeader(t *testing.T) {
@@ -133,61 +286,69 @@ func TestGitLabClientMapsHTTPFailures(t *testing.T) {
 	}
 }
 
-func TestRegisterRepositoryValidatesGitLabProjectAndPersistsMetadata(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = w.Write([]byte(`{"id":12,"path_with_namespace":"group/web","name":"Web","web_url":"https://gitlab/group/web","http_url_to_repo":"https://gitlab/group/web.git","default_branch":"main"}`))
+func TestRegisterProviderRepositoryValidatesAndPersistsMetadata(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/repos/team/web" {
+			t.Errorf("unexpected project path: %s", r.URL.Path)
+		}
+		_, _ = w.Write([]byte(`{"id":12,"full_name":"team/web","name":"Web","html_url":"https://github.com/team/web","clone_url":"https://github.com/team/web.git","default_branch":"main"}`))
 	}))
 	defer server.Close()
-	app, store := configuredApp(t, server.URL)
+	app, store := configuredApp(t, "https://gitlab.internal")
+	ctx := configuredProvider(t, app, store, "github", server.URL, server.Client())
 
-	repo, err := app.RegisterRepository(context.Background(), "business", "group/web", "Portal", []string{"React"}, "node:22")
+	repo, err := app.RegisterProviderRepository(ctx, "github", "business", "team/web", "Portal", []string{"React"}, "node:22")
 	if err != nil {
-		t.Fatalf("RegisterRepository() error = %v", err)
+		t.Fatalf("RegisterProviderRepository() error = %v", err)
 	}
-	if repo.ProviderProjectID != "12" || repo.Provider != "gitlab" || repo.DefaultBranch != "main" || len(store.repositories) != 1 {
+	if repo.ProviderProjectID != "12" || repo.Provider != "github" || repo.DefaultBranch != "main" || repo.OwnerID != "user-1" || len(store.repositories) != 1 {
 		t.Fatalf("repository metadata was not persisted: %+v", repo)
 	}
 }
 
-func TestRegisterRepositoryRejectsBadInputBeforeCallingGitLab(t *testing.T) {
-	app, _ := configuredApp(t, "http://127.0.0.1:1")
-	for _, test := range []struct{ kind, path string }{{"other", "group/repo"}, {"business", "../private"}, {"issue", "group/repo?private=true"}} {
-		_, err := app.RegisterRepository(context.Background(), test.kind, test.path, "", nil, "")
+func TestRegisterProviderRepositoryRejectsInvalidInputsBeforeCallingProvider(t *testing.T) {
+	app, store := configuredApp(t, "http://127.0.0.1:1")
+	ctx := configuredProvider(t, app, store, "github", "https://127.0.0.1:1", http.DefaultClient)
+	for _, test := range []struct{ provider, kind, path string }{
+		{"bitbucket", "business", "team/repo"},
+		{"github", "other", "team/repo"},
+		{"github", "business", "../private"},
+		{"github", "issue", "team/repo?private=true"},
+	} {
+		_, err := app.RegisterProviderRepository(ctx, test.provider, test.kind, test.path, "", nil, "")
 		if !errors.Is(err, ErrInvalid) {
-			t.Errorf("RegisterRepository(%q, %q) error = %v", test.kind, test.path, err)
+			t.Errorf("RegisterProviderRepository(%q, %q, %q) error = %v", test.provider, test.kind, test.path, err)
 		}
 	}
 }
 
-func TestImportIssueRequiresRegisteredIssueRepositoryAndIsIdempotent(t *testing.T) {
+func TestImportProviderIssueRequiresRegisteredSourceAndIsIdempotent(t *testing.T) {
 	var calls int
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls++
-		if r.URL.Path != "/api/v4/projects/12/issues/101" {
+		if r.URL.Path != "/repos/team/issues/issues/101" {
 			t.Errorf("unexpected path: %s", r.URL.Path)
 		}
-		_, _ = w.Write([]byte(`{"iid":101,"title":"Improve inbox","description":"Details","state":"opened","web_url":"https://gitlab/group/issues/-/issues/101"}`))
+		_, _ = w.Write([]byte(`{"number":101,"title":"Improve inbox","body":"Details","state":"open","html_url":"https://github.com/team/issues/issues/101"}`))
 	}))
 	defer server.Close()
-	app, store := configuredApp(t, server.URL)
-	store.repositories = append(store.repositories, model.Repository{Kind: "issue", Provider: "gitlab", ProjectPath: "group/issues", ProviderProjectID: strconv.FormatInt(12, 10)})
+	app, store := configuredApp(t, "https://gitlab.internal")
+	ctx := configuredProvider(t, app, store, "github", server.URL, server.Client())
+	store.repositories = append(store.repositories, model.Repository{ID: "issue-repo", OwnerID: "user-1", Kind: "issue", Provider: "github", ProjectPath: "team/issues", ProviderProjectID: "12"})
 
-	first, created, err := app.ImportIssue(context.Background(), "group/issues", 101)
+	first, created, err := app.ImportProviderIssue(ctx, "github", "team/issues", 101)
 	if err != nil || !created {
-		t.Fatalf("first ImportIssue() = (%v, %v), want created", first, created)
+		t.Fatalf("first ImportProviderIssue() = (%v, %v), want created", first, created)
 	}
-	second, created, err := app.ImportIssue(context.Background(), "group/issues", 101)
-	if err != nil || created || second.Title != first.Title {
-		t.Fatalf("second ImportIssue() = (%v, %v), want existing", second, created)
+	second, created, err := app.ImportProviderIssue(ctx, "github", "team/issues", 101)
+	if err != nil || created || second.ID != first.ID {
+		t.Fatalf("second ImportProviderIssue() = (%v, %v), want existing", second, created)
 	}
-	if calls != 2 {
-		t.Fatalf("GitLab fetch count = %d, want 2", calls)
-	}
-	if len(store.plans) != 1 {
-		t.Fatalf("stored plans = %d, want 1", len(store.plans))
+	if calls != 2 || len(store.plans) != 1 || first.Provider != "github" || first.ProviderProjectID != "12" || first.OwnerID != "user-1" {
+		t.Fatalf("unexpected import result calls=%d plans=%d issue=%+v", calls, len(store.plans), first)
 	}
 
-	_, _, err = app.ImportIssue(context.Background(), "group/business", 101)
+	_, _, err = app.ImportProviderIssue(ctx, "github", "team/business", 101)
 	if !errors.Is(err, ErrNotFound) {
 		t.Fatalf("unregistered Issue project error = %v, want not found", err)
 	}
@@ -242,6 +403,22 @@ func TestIssueStatusAndPaginationValidation(t *testing.T) {
 	}
 	if _, err := app.ListIssuePlans(context.Background(), "DRAFT", 10, -1); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("invalid offset error = %v", err)
+	}
+}
+
+func TestListIssuePlansByProviderFiltersBeforePagination(t *testing.T) {
+	app, store := configuredApp(t, "https://gitlab.internal")
+	store.plans["github-1"] = model.IssuePlan{ID: "github-1", OwnerID: "user-1", Provider: "github", Status: "DRAFT"}
+	store.plans["gitlab-1"] = model.IssuePlan{ID: "gitlab-1", OwnerID: "user-1", Provider: "gitlab", Status: "DRAFT"}
+	store.plans["github-2"] = model.IssuePlan{ID: "github-2", OwnerID: "user-1", Provider: "github", Status: "DRAFT"}
+	ctx := auth.WithUserID(context.Background(), "user-1")
+
+	items, err := app.ListIssuePlansByProvider(ctx, "github", "DRAFT", 1, 1)
+	if err != nil {
+		t.Fatalf("ListIssuePlansByProvider() error = %v", err)
+	}
+	if len(items) != 1 || items[0].Provider != "github" {
+		t.Fatalf("filtered page = %+v, want one GitHub plan", items)
 	}
 }
 

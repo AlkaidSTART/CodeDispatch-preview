@@ -27,8 +27,10 @@ func newTestRouter() http.Handler {
 			Mode:             "test",
 			CORSAllowOrigins: []string{"http://localhost:5173"},
 		},
-		GitLab: config.GitLabConfig{OAuthClientID: "test-client", OAuthClientSecret: "test-secret"},
-		Auth:   config.AuthConfig{EncryptionKey: "12345678901234567890123456789012", FrontendURL: "http://localhost:5173"},
+		GitLab: config.GitLabConfig{BaseURL: "https://gitlab.example", OAuthClientID: "test-client", OAuthClientSecret: "test-secret"},
+		GitHub: config.OAuthProviderConfig{ClientID: "github-client", ClientSecret: "github-secret", BaseURL: "https://api.github.com"},
+		Gitee:  config.OAuthProviderConfig{ClientID: "gitee-client", ClientSecret: "gitee-secret", BaseURL: "https://gitee.com/api/v5"},
+		Auth:   config.AuthConfig{EncryptionKey: "12345678901234567890123456789012", FrontendURL: "http://localhost:5173", BackendURL: "http://localhost:8080"},
 	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	return router.New(cfg, logger, service.New(testStore{}, nil, cfg))
@@ -43,6 +45,9 @@ func (testStore) CreateRepository(context.Context, model.Repository) (model.Repo
 	return model.Repository{}, nil
 }
 func (testStore) ListIssuePlans(context.Context, string, string, int, int) ([]model.IssuePlan, error) {
+	return []model.IssuePlan{}, nil
+}
+func (testStore) ListIssuePlansByProvider(context.Context, string, string, string, int, int) ([]model.IssuePlan, error) {
 	return []model.IssuePlan{}, nil
 }
 func (testStore) GetIssuePlan(context.Context, string, string) (model.IssuePlan, error) {
@@ -191,5 +196,40 @@ func TestMutatingRoutesRejectCrossOriginRequests(t *testing.T) {
 	r.ServeHTTP(rec, req)
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("cross-origin write status=%d, body=%s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestLinkedProviderOAuthStartReturnsAuthorizationURL(t *testing.T) {
+	r := newTestRouter()
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/github/start", nil)
+	req.AddCookie(&http.Cookie{Name: "codedispatch_session", Value: "test-session"})
+	req.Header.Set("Origin", "http://localhost:5173")
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("OAuth start status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var env struct {
+		Data struct {
+			AuthorizationURL string `json:"authorization_url"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &env); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(env.Data.AuthorizationURL, "https://github.com/login/oauth/authorize?") || !strings.Contains(env.Data.AuthorizationURL, "redirect_uri=http%3A%2F%2Flocalhost%3A8080%2Fapi%2Fv1%2Fauth%2Fgithub%2Fcallback") {
+		t.Fatalf("authorization URL=%q", env.Data.AuthorizationURL)
+	}
+	stateCookie := ""
+	for _, cookie := range rec.Result().Cookies() {
+		if cookie.Name == "codedispatch_oauth_state" {
+			stateCookie = cookie.Value
+			if !cookie.HttpOnly || cookie.MaxAge != 600 {
+				t.Fatalf("OAuth state cookie not protected/expiring: %+v", cookie)
+			}
+		}
+	}
+	if stateCookie == "" {
+		t.Fatal("OAuth state cookie missing")
 	}
 }

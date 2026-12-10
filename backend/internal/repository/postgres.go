@@ -33,6 +33,16 @@ func NewPostgres(db *sql.DB, legacyOwnerGitLabUserID ...string) *Postgres {
 	return &Postgres{db: db, legacyOwnerGitLabUserID: owner}
 }
 
+func legacyOwnershipError(ownerID, configuredOwnerID string, unclaimed int) error {
+	if ownerID == "" || unclaimed == 0 {
+		return nil
+	}
+	if configuredOwnerID == "" || ownerID != configuredOwnerID {
+		return ErrLegacyOwnership
+	}
+	return nil
+}
+
 func (p *Postgres) claimLegacyRows(ctx context.Context, ownerID string) error {
 	configuredGitLabID := strings.TrimSpace(p.legacyOwnerGitLabUserID)
 	if ownerID == "" {
@@ -51,22 +61,22 @@ func (p *Postgres) claimLegacyRows(ctx context.Context, ownerID string) error {
 	if err := tx.QueryRowContext(ctx, `SELECT (SELECT COUNT(*) FROM repositories WHERE owner_id IS NULL AND provider='gitlab')+(SELECT COUNT(*) FROM issue_plans WHERE owner_id IS NULL AND provider='gitlab')`).Scan(&unclaimed); err != nil {
 		return err
 	}
+	if err := legacyOwnershipError(ownerID, "", unclaimed); unclaimed > 0 && configuredGitLabID == "" {
+		return err
+	}
 	if unclaimed == 0 {
 		return tx.Commit()
-	}
-	if configuredGitLabID == "" {
-		return ErrLegacyOwnership
 	}
 	var configuredOwnerID string
 	err = tx.QueryRowContext(ctx, `SELECT id FROM users WHERE gitlab_user_id=$1`, configuredGitLabID).Scan(&configuredOwnerID)
 	if errors.Is(err, sql.ErrNoRows) {
-		return ErrLegacyOwnership
+		return legacyOwnershipError(ownerID, "", unclaimed)
 	}
 	if err != nil {
 		return err
 	}
-	if ownerID != configuredOwnerID {
-		return ErrLegacyOwnership
+	if err := legacyOwnershipError(ownerID, configuredOwnerID, unclaimed); err != nil {
+		return err
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE repositories SET owner_id=$1 WHERE owner_id IS NULL AND provider='gitlab'`, configuredOwnerID); err != nil {
 		return err
@@ -98,7 +108,9 @@ func (p *Postgres) ListRepositories(ctx context.Context, ownerID string) ([]mode
 }
 
 func (p *Postgres) CreateRepository(ctx context.Context, repo model.Repository) (model.Repository, error) {
-	if err:=p.claimLegacyRows(ctx,repo.OwnerID);err!=nil{return model.Repository{},err}
+	if err := p.claimLegacyRows(ctx, repo.OwnerID); err != nil {
+		return model.Repository{}, err
+	}
 	techStack, err := json.Marshal(repo.TechStack)
 	if err != nil {
 		return model.Repository{}, err
@@ -148,10 +160,18 @@ func scanRepository(row rowScanner) (model.Repository, error) {
 }
 
 func (p *Postgres) ListIssuePlans(ctx context.Context, ownerID, status string, limit, offset int) ([]model.IssuePlan, error) {
+	return p.listIssuePlans(ctx, ownerID, "", status, limit, offset)
+}
+
+func (p *Postgres) ListIssuePlansByProvider(ctx context.Context, ownerID, providerName, status string, limit, offset int) ([]model.IssuePlan, error) {
+	return p.listIssuePlans(ctx, ownerID, providerName, status, limit, offset)
+}
+
+func (p *Postgres) listIssuePlans(ctx context.Context, ownerID, providerName, status string, limit, offset int) ([]model.IssuePlan, error) {
 	if err := p.claimLegacyRows(ctx, ownerID); err != nil {
 		return nil, err
 	}
-	rows, err := p.db.QueryContext(ctx, `SELECT id, COALESCE(owner_id, ''), provider, project_path, provider_project_id, issue_iid, title, description, gitlab_state, web_url, status, workflow_revision, created_at, updated_at FROM issue_plans WHERE owner_id=$1 AND ($2 = '' OR status = $2) ORDER BY updated_at DESC, created_at DESC LIMIT $3 OFFSET $4`, ownerID, status, limit, offset)
+	rows, err := p.db.QueryContext(ctx, `SELECT id, COALESCE(owner_id, ''), provider, project_path, provider_project_id, issue_iid, title, description, gitlab_state, web_url, status, workflow_revision, created_at, updated_at FROM issue_plans WHERE owner_id=$1 AND ($2 = '' OR provider = $2) AND ($3 = '' OR status = $3) ORDER BY updated_at DESC, created_at DESC LIMIT $4 OFFSET $5`, ownerID, providerName, status, limit, offset)
 	if err != nil {
 		return nil, err
 	}
@@ -213,7 +233,9 @@ func (p *Postgres) listSubtasks(ctx context.Context, issuePlanID string) ([]mode
 }
 
 func (p *Postgres) SaveWorkflowLayout(ctx context.Context, ownerID, id string, expectedRevision int, tasks []model.Subtask) (model.IssuePlan, error) {
-	if err:=p.claimLegacyRows(ctx,ownerID);err!=nil{return model.IssuePlan{},err}
+	if err := p.claimLegacyRows(ctx, ownerID); err != nil {
+		return model.IssuePlan{}, err
+	}
 	tx, err := p.db.BeginTx(ctx, nil)
 	if err != nil {
 		return model.IssuePlan{}, err
@@ -346,7 +368,6 @@ func (p *Postgres) getIssuePlanByID(ctx context.Context, ownerID, id string) (mo
 }
 
 func (p *Postgres) InboxSummary(ctx context.Context, ownerID string) (model.InboxSummary, error) {
-	if err:=p.claimLegacyRows(ctx,ownerID);err!=nil{return model.InboxSummary{},err}
 	if err := p.claimLegacyRows(ctx, ownerID); err != nil {
 		return model.InboxSummary{}, err
 	}
@@ -356,7 +377,6 @@ func (p *Postgres) InboxSummary(ctx context.Context, ownerID string) (model.Inbo
 }
 
 func (p *Postgres) RunsSummary(ctx context.Context, ownerID string, concurrencyCap int) (model.RunsSummary, error) {
-	if err:=p.claimLegacyRows(ctx,ownerID);err!=nil{return model.RunsSummary{},err}
 	if err := p.claimLegacyRows(ctx, ownerID); err != nil {
 		return model.RunsSummary{}, err
 	}

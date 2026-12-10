@@ -54,6 +54,10 @@ func NewGitee(cfg config.OAuthProviderConfig) Client {
 	return &client{name: "gitee", clientID: cfg.ClientID, clientSecret: cfg.ClientSecret, baseURL: strings.TrimRight(cfg.BaseURL, "/"), oauthBase: "https://gitee.com", http: &http.Client{Timeout: 12 * time.Second}}
 }
 
+func NewTestClient(name, baseURL, oauthBase, clientID, clientSecret string, httpClient *http.Client) Client {
+	return &client{name: name, baseURL: strings.TrimRight(baseURL, "/"), oauthBase: strings.TrimRight(oauthBase, "/"), clientID: clientID, clientSecret: clientSecret, http: httpClient}
+}
+
 func (c *client) Name() string { return c.name }
 func (c *client) AuthorizationURL(state, redirectURI string) string {
 	endpoint := c.oauthBase + "/oauth/authorize"

@@ -18,15 +18,19 @@ type APIHandler struct{ app *service.App }
 func NewAPIHandler(app *service.App) *APIHandler { return &APIHandler{app: app} }
 
 func legacyOwnershipError(c *gin.Context, err error) bool {
-	if !errors.Is(err, repository.ErrLegacyOwnership) { return false }
-	response.Error(c,http.StatusServiceUnavailable,http.StatusServiceUnavailable,"请配置 LEGACY_DATA_OWNER_GITLAB_USER_ID，并先使用对应 GitLab 账号登录以迁移旧数据")
+	if !errors.Is(err, repository.ErrLegacyOwnership) {
+		return false
+	}
+	response.Error(c, http.StatusServiceUnavailable, http.StatusServiceUnavailable, "请配置 LEGACY_DATA_OWNER_GITLAB_USER_ID，并先使用对应 GitLab 账号登录以迁移旧数据")
 	return true
 }
 
 func (h *APIHandler) Inbox(c *gin.Context) {
 	data, err := h.app.InboxSummary(c.Request.Context())
 	if err != nil {
-		if legacyOwnershipError(c, err) { return }
+		if legacyOwnershipError(c, err) {
+			return
+		}
 		response.InternalError(c, "读取待办数据失败")
 		return
 	}
@@ -43,15 +47,21 @@ func (h *APIHandler) ListIssues(c *gin.Context) {
 		response.BadRequest(c, "offset 必须为非负整数")
 		return
 	}
-	providerName:=strings.TrimSpace(c.Query("provider"))
+	providerName := strings.TrimSpace(c.Query("provider"))
 	var items []model.IssuePlan
-	if providerName!="" { items,err=h.app.ListIssuePlansByProvider(c.Request.Context(),providerName,strings.TrimSpace(c.Query("status")),limit,offset) } else { items,err=h.app.ListIssuePlans(c.Request.Context(),strings.TrimSpace(c.Query("status")),limit,offset) }
+	if providerName != "" {
+		items, err = h.app.ListIssuePlansByProvider(c.Request.Context(), providerName, strings.TrimSpace(c.Query("status")), limit, offset)
+	} else {
+		items, err = h.app.ListIssuePlans(c.Request.Context(), strings.TrimSpace(c.Query("status")), limit, offset)
+	}
 	if errors.Is(err, service.ErrInvalid) {
 		response.BadRequest(c, "筛选状态、limit 或 offset 无效")
 		return
 	}
 	if err != nil {
-		if legacyOwnershipError(c, err) { return }
+		if legacyOwnershipError(c, err) {
+			return
+		}
 		response.InternalError(c, "读取任务列表失败")
 		return
 	}
@@ -68,7 +78,9 @@ func (h *APIHandler) GetIssue(c *gin.Context) {
 		return
 	}
 	if err != nil {
-		if legacyOwnershipError(c, err) { return }
+		if legacyOwnershipError(c, err) {
+			return
+		}
 		response.InternalError(c, "读取任务详情失败")
 		return
 	}
@@ -99,7 +111,6 @@ func (h *APIHandler) SaveWorkflowLayout(c *gin.Context) {
 		tasks[i] = model.Subtask{ID: task.ID, Title: task.Title, Prompt: task.Prompt, RepositoryID: task.RepositoryID, ExecutionWave: task.ExecutionWave, SortOrder: task.SortOrder}
 	}
 	item, err := h.app.SaveWorkflowLayout(c.Request.Context(), c.Param("issueId"), *req.ExpectedRevision, tasks)
-	if legacyOwnershipError(c,err){return}
 	if errors.Is(err, service.ErrNotFound) {
 		response.Error(c, http.StatusNotFound, http.StatusNotFound, "任务不存在")
 		return
@@ -113,7 +124,9 @@ func (h *APIHandler) SaveWorkflowLayout(c *gin.Context) {
 		return
 	}
 	if err != nil {
-		if legacyOwnershipError(c, err) { return }
+		if legacyOwnershipError(c, err) {
+			return
+		}
 		response.InternalError(c, "保存拆分计划失败")
 		return
 	}
@@ -123,7 +136,9 @@ func (h *APIHandler) SaveWorkflowLayout(c *gin.Context) {
 func (h *APIHandler) ListRepositories(c *gin.Context) {
 	items, err := h.app.ListRepositories(c.Request.Context())
 	if err != nil {
-		if legacyOwnershipError(c, err) { return }
+		if legacyOwnershipError(c, err) {
+			return
+		}
 		response.InternalError(c, "读取仓库列表失败")
 		return
 	}
@@ -132,7 +147,9 @@ func (h *APIHandler) ListRepositories(c *gin.Context) {
 func (h *APIHandler) Runs(c *gin.Context) {
 	data, err := h.app.RunsSummary(c.Request.Context())
 	if err != nil {
-		if legacyOwnershipError(c, err) { return }
+		if legacyOwnershipError(c, err) {
+			return
+		}
 		response.InternalError(c, "读取执行状态失败")
 		return
 	}
@@ -141,7 +158,9 @@ func (h *APIHandler) Runs(c *gin.Context) {
 func (h *APIHandler) Settings(c *gin.Context) {
 	settings, err := h.app.SettingsForUser(c.Request.Context())
 	if err != nil {
-		if legacyOwnershipError(c, err) { return }
+		if legacyOwnershipError(c, err) {
+			return
+		}
 		response.InternalError(c, "读取平台设置失败")
 		return
 	}
@@ -164,4 +183,3 @@ func queryInt(c *gin.Context, key string, fallback int) (int, error) {
 	}
 	return n, nil
 }
-
