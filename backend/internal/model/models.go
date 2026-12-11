@@ -6,6 +6,7 @@ type Repository struct {
 	ID                string    `json:"id"`
 	OwnerID           string    `json:"-"`
 	Kind              string    `json:"kind"`
+	Purposes          []string  `json:"purposes"`
 	Provider          string    `json:"provider"`
 	ProjectPath       string    `json:"project_path"`
 	ProviderProjectID string    `json:"provider_project_id"`
@@ -17,6 +18,30 @@ type Repository struct {
 	TechStack         []string  `json:"tech_stack"`
 	AgentImage        string    `json:"agent_image"`
 	CreatedAt         time.Time `json:"created_at"`
+}
+
+type RepositoryCandidate struct {
+	Provider          string   `json:"provider"`
+	ProviderProjectID string   `json:"provider_project_id"`
+	ProjectPath       string   `json:"project_path"`
+	Name              string   `json:"name"`
+	WebURL            string   `json:"web_url"`
+	CloneURL          string   `json:"clone_url"`
+	DefaultBranch     string   `json:"default_branch"`
+	Description       string   `json:"description"`
+	Registered        bool     `json:"registered"`
+	Purposes          []string `json:"purposes"`
+}
+
+type RepositoryUpsertResult struct {
+	Repository Repository `json:"repository"`
+	Created    bool       `json:"created"`
+}
+
+type RepositoryBatchResult struct {
+	Items   []Repository `json:"items"`
+	Created int          `json:"created"`
+	Updated int          `json:"updated"`
 }
 
 type IssuePlan struct {

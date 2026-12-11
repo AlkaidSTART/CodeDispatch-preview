@@ -1,6 +1,10 @@
 package repository
 
-import "testing"
+import (
+	"testing"
+
+	"codedispatch-preview/internal/model"
+)
 
 func TestClaimLegacyRowsRequiresExplicitOwner(t *testing.T) {
 	err := legacyOwnershipError("user-1", "", 1)
@@ -37,5 +41,16 @@ func TestLegacyOwnerMustExistAndMatchConfiguredGitLabIdentity(t *testing.T) {
 				t.Fatalf("legacyOwnerMayClaim() error=%v, wantError=%v", err, test.wantError)
 			}
 		})
+	}
+}
+
+func TestPersistedRepositoryPurposesKeepsCompatibilityKind(t *testing.T) {
+	purposes, kind := persistedRepositoryPurposes(model.Repository{Kind: "issue"})
+	if kind != "issue" || len(purposes) != 1 || purposes[0] != "issue" {
+		t.Fatalf("legacy issue purposes=%v kind=%q", purposes, kind)
+	}
+	purposes, kind = persistedRepositoryPurposes(model.Repository{Purposes: []string{"business", "issue", "business"}})
+	if kind != "business" || len(purposes) != 2 || purposes[0] != "business" || purposes[1] != "issue" {
+		t.Fatalf("multi-purpose repository purposes=%v kind=%q", purposes, kind)
 	}
 }

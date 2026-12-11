@@ -52,6 +52,9 @@ func (s *testStore) ListRepositories(context.Context, string) ([]model.Repositor
 func (s *testStore) CreateRepository(context.Context, model.Repository) (model.Repository, error) {
 	return model.Repository{}, nil
 }
+func (s *testStore) UpsertRepositories(context.Context, string, []model.Repository) ([]model.RepositoryUpsertResult, error) {
+	return []model.RepositoryUpsertResult{}, nil
+}
 func (s *testStore) ListIssuePlans(context.Context, string, string, int, int) ([]model.IssuePlan, error) {
 	return []model.IssuePlan{}, nil
 }
@@ -192,6 +195,9 @@ func TestIssueAndRepositoryInputErrors(t *testing.T) {
 		{http.MethodPut, "/api/v1/issues/101/plan", `{"expected_revision":0,"subtasks":[{"title":"Task","execution_wave":0,"sort_order":0}]}`, http.StatusBadRequest},
 		{http.MethodPost, "/api/v1/issues/import", `{"project_path":"group/issues","iid":0}`, http.StatusBadRequest},
 		{http.MethodPost, "/api/v1/repos", `{"kind":"unknown","project_path":"group/repo"}`, http.StatusBadRequest},
+		{http.MethodGet, "/api/v1/repos/candidates?provider=unknown", "", http.StatusBadRequest},
+		{http.MethodPost, "/api/v1/repos/batch", `{"provider":"gitlab","repositories":[]}`, http.StatusBadRequest},
+		{http.MethodPost, "/api/v1/repos/batch", `{"provider":"gitlab","repositories":[{"project_path":"group/repo","purposes":["unknown"]}]}`, http.StatusBadRequest},
 	} {
 		t.Run(test.method+" "+test.path, func(t *testing.T) {
 			req := httptest.NewRequest(test.method, test.path, strings.NewReader(test.body))

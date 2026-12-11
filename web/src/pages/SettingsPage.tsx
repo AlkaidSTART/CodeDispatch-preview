@@ -321,9 +321,10 @@ export function SettingsPage() {
               当前阶段支持范围
             </h2>
             <p className="mt-1.5 text-[12.5px] leading-relaxed text-neutral-500">
-              本阶段支持本地账号登录、三平台 OAuth 连接、Issue 导入和仓库登记，来源
-              Issue 与目标代码仓库可以跨平台选择。PR/MR 创建、CI/Webhook
-              同步、评论回写和合并按平台闭环仍在后续迭代。
+              本阶段支持本地账号登录、三平台 OAuth 连接、Issue
+              导入，以及授权后的仓库自动扫描和批量登记。来源 Issue
+              与目标代码仓库可以跨平台选择，同一仓库支持多种用途。PR/MR
+              创建、CI/Webhook 同步、评论回写和合并按平台闭环仍在后续迭代。
             </p>
           </div>
         </div>

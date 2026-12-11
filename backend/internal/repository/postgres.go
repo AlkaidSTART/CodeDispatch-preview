@@ -98,7 +98,7 @@ func (p *Postgres) ListRepositories(ctx context.Context, ownerID string) ([]mode
 	if err := p.claimLegacyRows(ctx, ownerID); err != nil {
 		return nil, err
 	}
-	rows, err := p.db.QueryContext(ctx, `SELECT id, COALESCE(owner_id, ''), kind, provider, project_path, provider_project_id, name, web_url, clone_url, default_branch, description, tech_stack, agent_image, created_at FROM repositories WHERE owner_id=$1 ORDER BY kind, name`, ownerID)
+	rows, err := p.db.QueryContext(ctx, `SELECT id, COALESCE(owner_id, ''), kind, purposes, provider, project_path, provider_project_id, name, web_url, clone_url, default_branch, description, tech_stack, agent_image, created_at FROM repositories WHERE owner_id=$1 ORDER BY name`, ownerID)
 	if err != nil {
 		return nil, err
 	}
@@ -122,19 +122,20 @@ func (p *Postgres) CreateRepository(ctx context.Context, repo model.Repository) 
 	if err != nil {
 		return model.Repository{}, err
 	}
+	purposes, kind := persistedRepositoryPurposes(repo)
+	purposesJSON, err := json.Marshal(purposes)
+	if err != nil {
+		return model.Repository{}, err
+	}
 	var ownerID any
 	if repo.OwnerID != "" {
 		ownerID = repo.OwnerID
 	}
-	var gitLabProjectID any
-	if repo.Provider == "gitlab" && repo.ProviderProjectID != "" {
-		parsedID, parseErr := strconv.ParseInt(repo.ProviderProjectID, 10, 64)
-		if parseErr != nil {
-			return model.Repository{}, fmt.Errorf("invalid GitLab project id: %w", parseErr)
-		}
-		gitLabProjectID = parsedID
+	gitLabProjectID, err := gitLabProjectID(repo)
+	if err != nil {
+		return model.Repository{}, err
 	}
-	_, err = p.db.ExecContext(ctx, `INSERT INTO repositories(id, owner_id, kind, provider, project_path, provider_project_id, gitlab_project_id, name, web_url, clone_url, default_branch, description, tech_stack, agent_image) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`, repo.ID, ownerID, repo.Kind, repo.Provider, repo.ProjectPath, repo.ProviderProjectID, gitLabProjectID, repo.Name, repo.WebURL, repo.CloneURL, repo.DefaultBranch, repo.Description, techStack, repo.AgentImage)
+	_, err = p.db.ExecContext(ctx, `INSERT INTO repositories(id, owner_id, kind, purposes, provider, project_path, provider_project_id, gitlab_project_id, name, web_url, clone_url, default_branch, description, tech_stack, agent_image) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`, repo.ID, ownerID, kind, purposesJSON, repo.Provider, repo.ProjectPath, repo.ProviderProjectID, gitLabProjectID, repo.Name, repo.WebURL, repo.CloneURL, repo.DefaultBranch, repo.Description, techStack, repo.AgentImage)
 	if err != nil {
 		if isUniqueViolation(err) {
 			return model.Repository{}, ErrConflict
@@ -144,8 +145,105 @@ func (p *Postgres) CreateRepository(ctx context.Context, repo model.Repository) 
 	return p.repositoryByID(ctx, repo.ID)
 }
 
+func (p *Postgres) UpsertRepositories(ctx context.Context, ownerID string, repos []model.Repository) ([]model.RepositoryUpsertResult, error) {
+	if len(repos) == 0 {
+		return []model.RepositoryUpsertResult{}, nil
+	}
+	if err := p.claimLegacyRows(ctx, ownerID); err != nil {
+		return nil, err
+	}
+	tx, err := p.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	results := make([]model.RepositoryUpsertResult, 0, len(repos))
+	for _, repo := range repos {
+		repo.OwnerID = ownerID
+		techStack, err := json.Marshal(repo.TechStack)
+		if err != nil {
+			return nil, err
+		}
+		purposes, kind := persistedRepositoryPurposes(repo)
+		purposesJSON, err := json.Marshal(purposes)
+		if err != nil {
+			return nil, err
+		}
+		gitLabProjectID, err := gitLabProjectID(repo)
+		if err != nil {
+			return nil, err
+		}
+		var existingID string
+		err = tx.QueryRowContext(ctx, `SELECT id FROM repositories WHERE owner_id=$1 AND provider=$2 AND (project_path=$3 OR ($4 <> '' AND provider_project_id=$4)) ORDER BY created_at LIMIT 1`, ownerID, repo.Provider, repo.ProjectPath, repo.ProviderProjectID).Scan(&existingID)
+		created := false
+		var saved model.Repository
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+			created = true
+			saved, err = scanRepository(tx.QueryRowContext(ctx, `INSERT INTO repositories(id, owner_id, kind, purposes, provider, project_path, provider_project_id, gitlab_project_id, name, web_url, clone_url, default_branch, description, tech_stack, agent_image) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) RETURNING id, COALESCE(owner_id, ''), kind, purposes, provider, project_path, provider_project_id, name, web_url, clone_url, default_branch, description, tech_stack, agent_image, created_at`, repo.ID, ownerID, kind, purposesJSON, repo.Provider, repo.ProjectPath, repo.ProviderProjectID, gitLabProjectID, repo.Name, repo.WebURL, repo.CloneURL, repo.DefaultBranch, repo.Description, techStack, repo.AgentImage))
+		case err != nil:
+			return nil, err
+		default:
+			saved, err = scanRepository(tx.QueryRowContext(ctx, `UPDATE repositories SET kind=$2, purposes=$3, provider_project_id=$4, gitlab_project_id=$5, name=$6, web_url=$7, clone_url=$8, default_branch=$9, description=$10, tech_stack=$11, agent_image=$12 WHERE id=$1 RETURNING id, COALESCE(owner_id, ''), kind, purposes, provider, project_path, provider_project_id, name, web_url, clone_url, default_branch, description, tech_stack, agent_image, created_at`, existingID, kind, purposesJSON, repo.ProviderProjectID, gitLabProjectID, repo.Name, repo.WebURL, repo.CloneURL, repo.DefaultBranch, repo.Description, techStack, repo.AgentImage))
+		}
+		if err != nil {
+			if isUniqueViolation(err) {
+				return nil, ErrConflict
+			}
+			return nil, err
+		}
+		results = append(results, model.RepositoryUpsertResult{Repository: saved, Created: created})
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return results, nil
+}
+
+func persistedRepositoryPurposes(repo model.Repository) ([]string, string) {
+	purposes := make([]string, 0, 2)
+	for _, purpose := range repo.Purposes {
+		if (purpose == "issue" || purpose == "business") && !containsString(purposes, purpose) {
+			purposes = append(purposes, purpose)
+		}
+	}
+	kind := repo.Kind
+	if kind != "issue" && kind != "business" {
+		kind = "business"
+	}
+	if len(purposes) == 0 {
+		purposes = append(purposes, kind)
+	}
+	if containsString(purposes, "business") {
+		kind = "business"
+	} else {
+		kind = "issue"
+	}
+	return purposes, kind
+}
+
+func gitLabProjectID(repo model.Repository) (any, error) {
+	if repo.Provider != "gitlab" || repo.ProviderProjectID == "" {
+		return nil, nil
+	}
+	parsedID, err := strconv.ParseInt(repo.ProviderProjectID, 10, 64)
+	if err != nil {
+		return nil, fmt.Errorf("invalid GitLab project id: %w", err)
+	}
+	return parsedID, nil
+}
+
+func containsString(items []string, target string) bool {
+	for _, item := range items {
+		if item == target {
+			return true
+		}
+	}
+	return false
+}
+
 func (p *Postgres) repositoryByID(ctx context.Context, id string) (model.Repository, error) {
-	return scanRepository(p.db.QueryRowContext(ctx, `SELECT id, COALESCE(owner_id, ''), kind, provider, project_path, provider_project_id, name, web_url, clone_url, default_branch, description, tech_stack, agent_image, created_at FROM repositories WHERE id = $1`, id))
+	return scanRepository(p.db.QueryRowContext(ctx, `SELECT id, COALESCE(owner_id, ''), kind, purposes, provider, project_path, provider_project_id, name, web_url, clone_url, default_branch, description, tech_stack, agent_image, created_at FROM repositories WHERE id = $1`, id))
 }
 
 type rowScanner interface{ Scan(...any) error }
@@ -153,7 +251,8 @@ type rowScanner interface{ Scan(...any) error }
 func scanRepository(row rowScanner) (model.Repository, error) {
 	var repo model.Repository
 	var techStack []byte
-	err := row.Scan(&repo.ID, &repo.OwnerID, &repo.Kind, &repo.Provider, &repo.ProjectPath, &repo.ProviderProjectID, &repo.Name, &repo.WebURL, &repo.CloneURL, &repo.DefaultBranch, &repo.Description, &techStack, &repo.AgentImage, &repo.CreatedAt)
+	var purposesJSON []byte
+	err := row.Scan(&repo.ID, &repo.OwnerID, &repo.Kind, &purposesJSON, &repo.Provider, &repo.ProjectPath, &repo.ProviderProjectID, &repo.Name, &repo.WebURL, &repo.CloneURL, &repo.DefaultBranch, &repo.Description, &techStack, &repo.AgentImage, &repo.CreatedAt)
 	if err != nil {
 		return model.Repository{}, err
 	}
@@ -162,6 +261,12 @@ func scanRepository(row rowScanner) (model.Repository, error) {
 	}
 	if repo.TechStack == nil {
 		repo.TechStack = []string{}
+	}
+	if err := json.Unmarshal(purposesJSON, &repo.Purposes); err != nil {
+		return model.Repository{}, fmt.Errorf("decode repository purposes: %w", err)
+	}
+	if len(repo.Purposes) == 0 {
+		repo.Purposes = []string{repo.Kind}
 	}
 	return repo, nil
 }

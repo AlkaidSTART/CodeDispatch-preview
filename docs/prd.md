@@ -122,7 +122,7 @@ stateDiagram-v2
 | 编号 | 功能项 | 需求描述 | 优先级 |
 |---|---|---|---|
 | CFG-01 | 多平台授权连接 | GitLab、GitHub、Gitee OAuth 均仅用于仓库访问授权，按当前本地账号隔离；支持连接、重新授权和断开，访问令牌使用 AES-GCM 加密存储。 | P0 |
-| CFG-02 | Issue 仓库与业务仓库登记 | 登记 GitLab/GitHub/Gitee 的需求来源仓库与目标代码仓库；记录平台、平台仓库 ID、默认分支、技术栈、仓库说明及 Agent 镜像。 | P0 |
+| CFG-02 | 仓库自动扫描与多用途登记 | 平台 OAuth 连接成功后自动扫描当前账号可访问的 GitLab/GitHub/Gitee 仓库；预览候选仓库并批量确认登记，同一仓库可同时作为 Issue 来源和目标代码仓库；记录平台、平台仓库 ID、默认分支、技术栈、仓库说明及 Agent 镜像。 | P0 |
 | CFG-03 | 多模型与 LLM 网关管理 | 对接统一 LLM 网关（如 LiteLLM / new-api），支持配置多个外部大模型供应商（Claude / OpenAI / DeepSeek / 通义等）；支持分别为"任务拆分"、"Agent 编码"、"AI Review"指定默认模型。 | P0 |
 | CFG-04 | Provider Webhook 配置与健康检查 | 按 GitLab/GitHub/Gitee adapter 配置和校验 PR/MR、CI、Issue 事件 Webhook 及中央 Runner 触发能力。 | P1 |
 | CFG-05 | 本地账号登录 | 首次使用者创建唯一用户名和密码；密码使用 bcrypt 哈希存储，通过 HttpOnly Cookie 会话登录。代码平台 OAuth 不参与平台身份认证。 | P0 |
@@ -250,11 +250,11 @@ flowchart LR
   - 对比 2~3 款开源 Headless Agent 在实际前端需求上的效果并定型。
 
 ### Phase 1：MVP 工作台上线（2~3 周）
-- **目标**：首个可验收多平台 MVP，完成本地账号登录、三平台授权连接、Issue 导入和仓库登记。
+- **目标**：首个可验收多平台 MVP，完成本地账号登录、三平台授权连接、Issue 导入和仓库自动扫描登记。
 - **交付物**：
-  - CodeDispatch 本地账号注册/登录、GitLab/GitHub/Gitee 个人账号 OAuth 连接、三平台 Issue 导入和仓库登记。
+  - CodeDispatch 本地账号注册/登录、GitLab/GitHub/Gitee 个人账号 OAuth 连接、三平台 Issue 导入，以及授权后的仓库自动扫描、预览和批量登记。
   - Issue 来源与目标代码仓库可跨平台选择，并持久化平台、仓库和 Issue 对象标识。
-  - 登录、连接状态、Issue 导入和仓库登记页面展示真实三平台状态。
+  - 登录、连接状态、Issue 导入和仓库扫描登记页面展示真实三平台状态；仓库支持 Issue 来源与目标代码仓库多用途。
   - Agent 执行、PR/MR 创建、CI/Webhook、评论、合并与母 Issue 回写属于后续 Provider 闭环阶段，首个 MVP 界面标明未开放。
 
 ### Phase 2：工程稳定性与前端体验增强（2~3 周）

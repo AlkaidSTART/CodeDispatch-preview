@@ -82,6 +82,9 @@ test('ReposPage truncates long repo names/paths and constrains register modal he
 
   vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
     const url = String(input)
+    if (url.includes('/repos/candidates?provider=')) {
+      return Response.json({ code: 0, data: { items: [] } })
+    }
     if (url.endsWith('/repos')) {
       return Response.json({
         code: 0,
@@ -90,7 +93,8 @@ test('ReposPage truncates long repo names/paths and constrains register modal he
             {
               id: 'repo-long',
               provider: 'github',
-              kind: 'business',
+              kind: 'issue',
+              purposes: ['issue', 'business'],
               project_path: longPath,
               name: longName,
               web_url: 'https://github.example/repo',
@@ -118,7 +122,7 @@ test('ReposPage truncates long repo names/paths and constrains register modal he
   expect(pathEl).toHaveClass('truncate')
   expect(pathEl).toHaveAttribute('title', `${longPath} · main`)
 
-  await user.click(screen.getByRole('button', { name: '登记仓库' }))
+  await user.click(screen.getByRole('button', { name: '扫描仓库' }))
   const dialog = screen.getByRole('dialog')
   expect(dialog).toHaveClass('max-h-[calc(100vh-2rem)]', 'overflow-y-auto')
 })
@@ -172,7 +176,8 @@ test('IssueDetailPage constrains wave columns and select width against horizonta
               provider: 'github',
               name: 'VeryLongRepositoryName',
               project_path: 'enterprise/sub-org/very-long-repository-path-name',
-              kind: 'business',
+              kind: 'issue',
+              purposes: ['business'],
             },
           ],
         },

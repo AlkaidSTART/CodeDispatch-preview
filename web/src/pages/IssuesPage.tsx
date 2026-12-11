@@ -26,6 +26,7 @@ type Repo = {
   provider: string
   project_path: string
   kind: string
+  purposes?: string[]
   name: string
 }
 type Provider = {
@@ -104,7 +105,7 @@ export function IssuesPage() {
 
   const availableRepos = repos.filter(
     (repo) =>
-      repo.kind === 'issue' &&
+      (repo.purposes?.includes('issue') ?? repo.kind === 'issue') &&
       providers.find((item) => item.provider === repo.provider)?.connected,
   )
   const selectedProvider = providers.find((item) => item.provider === provider)
@@ -232,15 +233,15 @@ export function IssuesPage() {
                 尚未导入 Issue
               </p>
               <p className="mt-1 text-[13px] text-neutral-500">
-                先在「业务仓库」登记 Issue 仓库，再输入平台、项目路径与 Issue
-                编号导入。
+                先在「业务仓库」扫描并登记 Issue 来源仓库，再输入平台、项目
+                路径与 Issue 编号导入。
               </p>
             </div>
             <Link
               to="/repos"
               className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-neutral-200 px-3 py-1.5 text-[12.5px] font-medium text-neutral-700 hover:bg-neutral-50"
             >
-              登记仓库
+              扫描仓库
               <ArrowUpRightIcon size={14} />
             </Link>
           </div>

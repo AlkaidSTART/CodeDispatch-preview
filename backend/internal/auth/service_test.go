@@ -131,6 +131,9 @@ func (p fixedProvider) ExchangeCode(context.Context, string, string) (provider.T
 func (p fixedProvider) CurrentUser(context.Context, provider.Token) (provider.Identity, error) {
 	return provider.Identity{ID: "42", Username: "tester"}, nil
 }
+func (p fixedProvider) ListProjects(context.Context, provider.Token) ([]provider.Project, error) {
+	return []provider.Project{}, nil
+}
 func (p fixedProvider) GetProject(context.Context, provider.Token, string) (provider.Project, error) {
 	return provider.Project{}, provider.ErrUnavailable
 }

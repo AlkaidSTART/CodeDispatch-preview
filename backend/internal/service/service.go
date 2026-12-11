@@ -25,6 +25,7 @@ var ErrConflict = repository.ErrConflict
 type Store interface {
 	ListRepositories(context.Context, string) ([]model.Repository, error)
 	CreateRepository(context.Context, model.Repository) (model.Repository, error)
+	UpsertRepositories(context.Context, string, []model.Repository) ([]model.RepositoryUpsertResult, error)
 	ListIssuePlans(context.Context, string, string, int, int) ([]model.IssuePlan, error)
 	ListIssuePlansByProvider(context.Context, string, string, string, int, int) ([]model.IssuePlan, error)
 	GetIssuePlan(context.Context, string, string) (model.IssuePlan, error)
@@ -34,6 +35,11 @@ type Store interface {
 	RunsSummary(context.Context, string, int) (model.RunsSummary, error)
 	ListCredentials(context.Context, string) ([]auth.Credential, error)
 	GetCredential(context.Context, string, string) ([]byte, error)
+}
+
+type RepositorySelection struct {
+	ProjectPath string
+	Purposes    []string
 }
 
 type App struct {
@@ -65,7 +71,7 @@ func (a *App) ProviderClients() []provider.Client {
 	return []provider.Client{a.providers["gitlab"], a.providers["github"], a.providers["gitee"]}
 }
 
-func (a *App) RegisterProviderRepository(ctx context.Context, providerName, kind, projectPath, description string, techStack []string, agentImage string) (model.Repository, error) {
+func (a *App) RegisterProviderRepository(ctx context.Context, providerName, kind, projectPath, description string, techStack []string, agentImage string, requestedPurposes ...string) (model.Repository, error) {
 	providerName = strings.TrimSpace(providerName)
 	kind = strings.TrimSpace(kind)
 	projectPath = strings.Trim(strings.TrimSpace(projectPath), "/")
@@ -87,10 +93,190 @@ func (a *App) RegisterProviderRepository(ctx context.Context, providerName, kind
 	if err != nil {
 		return model.Repository{}, ErrGitLabUnavailable
 	}
+	purposes, err := normalizeRepositoryPurposes(requestedPurposes, kind)
+	if err != nil {
+		return model.Repository{}, err
+	}
 	if techStack == nil {
 		techStack = []string{}
 	}
-	return a.store.CreateRepository(ctx, model.Repository{ID: uuid.NewString(), OwnerID: auth.UserID(ctx), Kind: kind, Provider: providerName, ProjectPath: project.Path, ProviderProjectID: project.ID, Name: project.Name, WebURL: project.WebURL, CloneURL: project.CloneURL, DefaultBranch: project.DefaultBranch, Description: strings.TrimSpace(description), TechStack: techStack, AgentImage: strings.TrimSpace(agentImage)})
+	return a.store.CreateRepository(ctx, model.Repository{ID: uuid.NewString(), OwnerID: auth.UserID(ctx), Kind: primaryRepositoryKind(purposes), Purposes: purposes, Provider: providerName, ProjectPath: project.Path, ProviderProjectID: project.ID, Name: project.Name, WebURL: project.WebURL, CloneURL: project.CloneURL, DefaultBranch: project.DefaultBranch, Description: strings.TrimSpace(description), TechStack: techStack, AgentImage: strings.TrimSpace(agentImage)})
+}
+
+func (a *App) ListProviderRepositoryCandidates(ctx context.Context, providerName string) ([]model.RepositoryCandidate, error) {
+	projects, err := a.listProviderProjects(ctx, providerName)
+	if err != nil {
+		return nil, err
+	}
+	repos, err := a.store.ListRepositories(ctx, auth.UserID(ctx))
+	if err != nil {
+		return nil, err
+	}
+	registeredByID := make(map[string]model.Repository, len(repos))
+	registeredByPath := make(map[string]model.Repository, len(repos))
+	for _, repo := range repos {
+		if repo.Provider != strings.TrimSpace(providerName) {
+			continue
+		}
+		registeredByID[repo.ProviderProjectID] = repo
+		registeredByPath[repo.ProjectPath] = repo
+	}
+	candidates := make([]model.RepositoryCandidate, 0, len(projects))
+	for _, project := range projects {
+		repo, registered := registeredByID[project.ID]
+		if !registered {
+			repo, registered = registeredByPath[project.Path]
+		}
+		purposes := []string{"issue", "business"}
+		if registered {
+			purposes = repo.Purposes
+			if len(purposes) == 0 && (repo.Kind == "issue" || repo.Kind == "business") {
+				purposes = []string{repo.Kind}
+			}
+		}
+		candidates = append(candidates, model.RepositoryCandidate{
+			Provider:          strings.TrimSpace(providerName),
+			ProviderProjectID: project.ID,
+			ProjectPath:       project.Path,
+			Name:              project.Name,
+			WebURL:            project.WebURL,
+			CloneURL:          project.CloneURL,
+			DefaultBranch:     project.DefaultBranch,
+			Description:       project.Description,
+			Registered:        registered,
+			Purposes:          purposes,
+		})
+	}
+	sort.Slice(candidates, func(i, j int) bool {
+		if candidates[i].Name == candidates[j].Name {
+			return candidates[i].ProjectPath < candidates[j].ProjectPath
+		}
+		return candidates[i].Name < candidates[j].Name
+	})
+	return candidates, nil
+}
+
+func (a *App) RegisterProviderRepositories(ctx context.Context, providerName string, selections []RepositorySelection) (model.RepositoryBatchResult, error) {
+	providerName = strings.TrimSpace(providerName)
+	if !validProvider(providerName) || len(selections) == 0 {
+		return model.RepositoryBatchResult{}, ErrInvalid
+	}
+	selected := make(map[string][]string, len(selections))
+	for _, selection := range selections {
+		projectPath := strings.Trim(strings.TrimSpace(selection.ProjectPath), "/")
+		if !validProjectPath(projectPath) {
+			return model.RepositoryBatchResult{}, ErrInvalid
+		}
+		purposes, err := normalizeRepositoryPurposes(selection.Purposes, "")
+		if err != nil {
+			return model.RepositoryBatchResult{}, err
+		}
+		selected[projectPath] = purposes
+	}
+	projects, err := a.listProviderProjects(ctx, providerName)
+	if err != nil {
+		return model.RepositoryBatchResult{}, err
+	}
+	projectsByPath := make(map[string]provider.Project, len(projects))
+	for _, project := range projects {
+		projectsByPath[project.Path] = project
+	}
+	repos := make([]model.Repository, 0, len(selected))
+	for projectPath, purposes := range selected {
+		project, ok := projectsByPath[projectPath]
+		if !ok {
+			return model.RepositoryBatchResult{}, ErrNotFound
+		}
+		repos = append(repos, model.Repository{
+			ID:                uuid.NewString(),
+			OwnerID:           auth.UserID(ctx),
+			Kind:              primaryRepositoryKind(purposes),
+			Purposes:          purposes,
+			Provider:          providerName,
+			ProjectPath:       project.Path,
+			ProviderProjectID: project.ID,
+			Name:              project.Name,
+			WebURL:            project.WebURL,
+			CloneURL:          project.CloneURL,
+			DefaultBranch:     project.DefaultBranch,
+			Description:       project.Description,
+			TechStack:         []string{},
+		})
+	}
+	sort.Slice(repos, func(i, j int) bool { return repos[i].ProjectPath < repos[j].ProjectPath })
+	results, err := a.store.UpsertRepositories(ctx, auth.UserID(ctx), repos)
+	if err != nil {
+		return model.RepositoryBatchResult{}, err
+	}
+	batch := model.RepositoryBatchResult{Items: make([]model.Repository, 0, len(results))}
+	for _, result := range results {
+		batch.Items = append(batch.Items, result.Repository)
+		if result.Created {
+			batch.Created++
+		} else {
+			batch.Updated++
+		}
+	}
+	return batch, nil
+}
+
+func (a *App) listProviderProjects(ctx context.Context, providerName string) ([]provider.Project, error) {
+	providerName = strings.TrimSpace(providerName)
+	if !validProvider(providerName) {
+		return nil, ErrInvalid
+	}
+	client := a.providers[providerName]
+	if client == nil || !client.Configured() {
+		return nil, auth.ErrNotConfigured
+	}
+	token, err := a.accessToken(ctx, providerName)
+	if err != nil {
+		return nil, err
+	}
+	projects, err := client.ListProjects(ctx, token)
+	if errors.Is(err, provider.ErrInvalid) {
+		return nil, ErrInvalid
+	}
+	if errors.Is(err, provider.ErrNotFound) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, ErrGitLabUnavailable
+	}
+	return projects, nil
+}
+
+func normalizeRepositoryPurposes(requested []string, fallbackKind string) ([]string, error) {
+	if len(requested) == 0 {
+		if fallbackKind == "issue" || fallbackKind == "business" {
+			return []string{fallbackKind}, nil
+		}
+		return nil, ErrInvalid
+	}
+	selected := make(map[string]struct{}, len(requested))
+	for _, purpose := range requested {
+		purpose = strings.TrimSpace(purpose)
+		if purpose != "issue" && purpose != "business" {
+			return nil, ErrInvalid
+		}
+		selected[purpose] = struct{}{}
+	}
+	purposes := make([]string, 0, 2)
+	for _, purpose := range []string{"issue", "business"} {
+		if _, ok := selected[purpose]; ok {
+			purposes = append(purposes, purpose)
+		}
+	}
+	return purposes, nil
+}
+
+func primaryRepositoryKind(purposes []string) string {
+	for _, purpose := range purposes {
+		if purpose == "business" {
+			return "business"
+		}
+	}
+	return "issue"
 }
 
 func (a *App) ImportProviderIssue(ctx context.Context, providerName, projectPath string, iid int) (model.IssuePlan, bool, error) {

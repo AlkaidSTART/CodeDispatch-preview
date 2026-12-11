@@ -133,7 +133,7 @@ func (h *AuthHandler) Callback(c *gin.Context) {
 		c.Redirect(http.StatusFound, h.cfg.Auth.FrontendURL+"/settings?connect=failed&provider="+url.QueryEscape(name))
 		return
 	}
-	c.Redirect(http.StatusFound, h.cfg.Auth.FrontendURL+"/settings?connected="+url.QueryEscape(name)+"&account="+url.QueryEscape(account))
+	c.Redirect(http.StatusFound, h.cfg.Auth.FrontendURL+"/repos?scan="+url.QueryEscape(name)+"&connected="+url.QueryEscape(name)+"&account="+url.QueryEscape(account))
 }
 
 func (h *AuthHandler) Me(c *gin.Context) {
@@ -218,10 +218,76 @@ func (h *ProviderAPI) ImportIssue(c *gin.Context) {
 	}
 }
 
+func (h *ProviderAPI) ListRepositoryCandidates(c *gin.Context) {
+	items, err := h.app.ListProviderRepositoryCandidates(c.Request.Context(), c.Query("provider"))
+	if errors.Is(err, repository.ErrLegacyOwnership) {
+		response.Error(c, http.StatusServiceUnavailable, http.StatusServiceUnavailable, "请先配置并登录 LEGACY_DATA_OWNER_GITLAB_USER_ID 对应账号")
+		return
+	}
+	if errors.Is(err, service.ErrInvalid) {
+		response.BadRequest(c, "provider 无效")
+		return
+	}
+	if errors.Is(err, auth.ErrNotConfigured) {
+		response.Error(c, http.StatusBadGateway, http.StatusBadGateway, "请先连接该平台账号")
+		return
+	}
+	if err != nil {
+		response.Error(c, http.StatusBadGateway, http.StatusBadGateway, "扫描平台仓库失败")
+		return
+	}
+	response.OK(c, gin.H{"items": items})
+}
+
+func (h *ProviderAPI) RegisterRepositoriesBatch(c *gin.Context) {
+	var req struct {
+		Provider     string `json:"provider" binding:"required,oneof=gitlab github gitee"`
+		Repositories []struct {
+			ProjectPath string   `json:"project_path" binding:"required"`
+			Purposes    []string `json:"purposes" binding:"required,min=1"`
+		} `json:"repositories" binding:"required,min=1"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.BadRequest(c, "provider、repositories 和 purposes 无效")
+		return
+	}
+	selections := make([]service.RepositorySelection, len(req.Repositories))
+	for i, item := range req.Repositories {
+		selections[i] = service.RepositorySelection{ProjectPath: item.ProjectPath, Purposes: item.Purposes}
+	}
+	result, err := h.app.RegisterProviderRepositories(c.Request.Context(), req.Provider, selections)
+	if errors.Is(err, repository.ErrLegacyOwnership) {
+		response.Error(c, http.StatusServiceUnavailable, http.StatusServiceUnavailable, "请先配置并登录 LEGACY_DATA_OWNER_GITLAB_USER_ID 对应账号")
+		return
+	}
+	if errors.Is(err, service.ErrInvalid) {
+		response.BadRequest(c, "批量登记参数无效")
+		return
+	}
+	if errors.Is(err, service.ErrNotFound) {
+		response.Error(c, http.StatusNotFound, http.StatusNotFound, "所选仓库当前不可访问")
+		return
+	}
+	if errors.Is(err, service.ErrConflict) {
+		response.Error(c, http.StatusConflict, http.StatusConflict, "仓库登记冲突，请重新扫描后重试")
+		return
+	}
+	if errors.Is(err, auth.ErrNotConfigured) {
+		response.Error(c, http.StatusBadGateway, http.StatusBadGateway, "请先连接该平台账号")
+		return
+	}
+	if err != nil {
+		response.Error(c, http.StatusBadGateway, http.StatusBadGateway, "批量登记仓库失败")
+		return
+	}
+	response.OK(c, result)
+}
+
 func (h *ProviderAPI) RegisterRepository(c *gin.Context) {
 	var req struct {
 		Provider    string   `json:"provider" binding:"required,oneof=gitlab github gitee"`
 		Kind        string   `json:"kind" binding:"required,oneof=issue business"`
+		Purposes    []string `json:"purposes"`
 		ProjectPath string   `json:"project_path" binding:"required"`
 		Description string   `json:"description"`
 		TechStack   []string `json:"tech_stack"`
@@ -231,7 +297,7 @@ func (h *ProviderAPI) RegisterRepository(c *gin.Context) {
 		response.BadRequest(c, "provider、kind 或 project_path 无效")
 		return
 	}
-	repo, err := h.app.RegisterProviderRepository(c.Request.Context(), req.Provider, req.Kind, req.ProjectPath, req.Description, req.TechStack, req.AgentImage)
+	repo, err := h.app.RegisterProviderRepository(c.Request.Context(), req.Provider, req.Kind, req.ProjectPath, req.Description, req.TechStack, req.AgentImage, req.Purposes...)
 	if errors.Is(err, repository.ErrLegacyOwnership) {
 		response.Error(c, http.StatusServiceUnavailable, http.StatusServiceUnavailable, "请先配置并登录 LEGACY_DATA_OWNER_GITLAB_USER_ID 对应账号")
 		return

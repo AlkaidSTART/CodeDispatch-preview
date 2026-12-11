@@ -55,6 +55,7 @@ interface Repository {
   name: string
   project_path: string
   kind: string
+  purposes?: string[]
 }
 
 interface APIEnvelope<T> {
@@ -298,7 +299,10 @@ export function IssueDetailPage() {
         setTasks(reindex(issuePlan.subtasks ?? []))
         setHasChanges(false)
         setRepositories(
-          repositoryResponse.items.filter((repo) => repo.kind === 'business'),
+          repositoryResponse.items.filter(
+            (repo) =>
+              repo.purposes?.includes('business') ?? repo.kind === 'business',
+          ),
         )
         setLoadedIssueId(issueId)
         setError('')

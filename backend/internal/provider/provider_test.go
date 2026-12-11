@@ -2,9 +2,11 @@ package provider
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
 )
 
@@ -125,5 +127,77 @@ func TestGitLabOAuthUsesBearerTokenAndReadScopes(t *testing.T) {
 	}
 	if identity.ID != "123" || identity.Username != "dev" {
 		t.Fatalf("identity=%+v", identity)
+	}
+}
+
+func TestGitHubListProjectsPaginatesAndNormalizesRepositories(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/user/repos" {
+			t.Errorf("path=%s", r.URL.Path)
+		}
+		if r.URL.Query().Get("affiliation") != "owner,collaborator,organization_member" {
+			t.Errorf("affiliation=%s", r.URL.Query().Get("affiliation"))
+		}
+		page := r.URL.Query().Get("page")
+		if page == "1" {
+			var items strings.Builder
+			items.WriteByte('[')
+			for index := 0; index < 100; index++ {
+				if index > 0 {
+					items.WriteByte(',')
+				}
+				fmt.Fprintf(&items, `{"id":%d,"full_name":"team/repo-%d","name":"repo-%d","html_url":"https://github.test/team/repo-%d","clone_url":"https://github.test/team/repo-%d.git","default_branch":"main"}`, index+1, index, index, index, index)
+			}
+			items.WriteByte(']')
+			_, _ = w.Write([]byte(items.String()))
+			return
+		}
+		_, _ = w.Write([]byte(`[{"id":101,"full_name":"team/final","name":"final","html_url":"https://github.test/team/final","clone_url":"https://github.test/team/final.git","default_branch":"trunk"}]`))
+	}))
+	defer server.Close()
+
+	client := NewTestClient("github", server.URL, "https://github.com", "id", "secret", server.Client())
+	projects, err := client.ListProjects(context.Background(), Token{AccessToken: "token"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(projects) != 101 {
+		t.Fatalf("projects=%d", len(projects))
+	}
+	if projects[100].ID != "101" || projects[100].Path != "team/final" || projects[100].CloneURL != "https://github.test/team/final.git" || projects[100].DefaultBranch != "trunk" {
+		t.Fatalf("last project=%+v", projects[100])
+	}
+}
+
+func TestGitLabAndGiteeListProjectsUseProviderEndpoints(t *testing.T) {
+	for _, test := range []struct {
+		name, path string
+	}{
+		{name: "gitlab", path: "/api/v4/projects"},
+		{name: "gitee", path: "/user/repos"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != test.path {
+					t.Errorf("path=%s", r.URL.Path)
+				}
+				if test.name == "gitlab" && r.URL.Query().Get("membership") != "true" {
+					t.Errorf("membership=%s", r.URL.Query().Get("membership"))
+				}
+				if test.name == "gitee" && r.URL.Query().Get("access_token") != "token" {
+					t.Errorf("access_token=%s", r.URL.Query().Get("access_token"))
+				}
+				_, _ = w.Write([]byte(`[{"id":7,"path_with_namespace":"team/repo","full_name":"team/repo","name":"repo","web_url":"https://code.test/team/repo","http_url_to_repo":"https://code.test/team/repo.git","default_branch":"main"}]`))
+			}))
+			defer server.Close()
+			client := NewTestClient(test.name, server.URL, "https://oauth.test", "id", "secret", server.Client())
+			projects, err := client.ListProjects(context.Background(), Token{AccessToken: "token"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(projects) != 1 || projects[0].Path != "team/repo" {
+				t.Fatalf("projects=%+v", projects)
+			}
+		})
 	}
 }

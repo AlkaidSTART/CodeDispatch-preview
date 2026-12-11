@@ -25,7 +25,7 @@ The platform identity is a local CodeDispatch account. GitLab, GitHub, and Gitee
 ```
 
 - `POST /api/v1/auth/{gitlab|github|gitee}/start` requires a local session and returns an `authorization_url`; the browser follows that URL to provider consent.
-- `GET /api/v1/auth/{gitlab|github|gitee}/callback` requires the same local session, links the provider identity, and redirects to settings.
+- `GET /api/v1/auth/{gitlab|github|gitee}/callback` requires the same local session, links the provider identity, and redirects to the repository page with an automatic first-scan request.
 - The OAuth start/callback routes never create a platform session. `DELETE /api/v1/auth/{gitlab|github|gitee}` disconnects the selected provider.
 - `GET /api/v1/auth/me` returns the signed-in local user and linked provider identities.
 - `POST /api/v1/auth/logout` signs out and requires a valid local session and same-origin request.
@@ -62,7 +62,7 @@ Optional `provider=gitlab|github|gitee` filters Issue sources before pagination.
 {"provider":"github","project_path":"team/issues","iid":101}
 ```
 
-The provider must be connected to the signed-in local user, and the source project must first be registered with `kind: "issue"`. The service fetches the Issue from the selected provider and creates a user-owned `DRAFT` plan. Repeating an import is idempotent.
+The provider must be connected to the signed-in local user, and the source project must first be registered with `issue` in its `purposes`. The service fetches the Issue from the selected provider and creates a user-owned `DRAFT` plan. Repeating an import is idempotent.
 
 `PUT /api/v1/issues/{issueId}/plan` saves the draft subtask layout for an editable (`DRAFT` or `PENDING_APPROVAL`) plan. It never dispatches an Agent or Runner job.
 
@@ -80,15 +80,53 @@ Omit `id` for a new subtask. The array replaces the whole layout. Waves must be 
 
 ## Repositories
 
-`GET /api/v1/repos` returns `{ "items": [...] }` for the signed-in user.
+`GET /api/v1/repos` returns `{ "items": [...] }` for the signed-in user. Repositories expose canonical multi-purpose `purposes` with allowed values `issue` and `business`; at least one is always present. The legacy `kind` field remains for compatibility and is `business` when that purpose is present, otherwise `issue`.
 
-`POST /api/v1/repos`
+`GET /api/v1/repos/candidates?provider=gitlab`
+
+Scans every project accessible to the signed-in user's OAuth account, using provider pagination. The response identifies already registered repositories and returns their current purposes:
 
 ```json
-{"provider":"gitlab","kind":"business","project_path":"team/web-app","description":"Customer portal","tech_stack":["React","TypeScript"],"agent_image":"node:22"}
+{
+  "items": [
+    {
+      "provider": "gitlab",
+      "provider_project_id": "123",
+      "project_path": "team/web-app",
+      "name": "web-app",
+      "web_url": "https://gitlab.example/team/web-app",
+      "clone_url": "https://gitlab.example/team/web-app.git",
+      "default_branch": "main",
+      "description": "Customer portal",
+      "registered": false,
+      "purposes": ["issue", "business"]
+    }
+  ]
+}
 ```
 
-`provider` is `gitlab`, `github`, or `gitee`; the selected provider must be configured and connected. `kind` is `issue` or `business`. The provider client resolves project metadata; the repository is saved under the current user's account. `description`, `tech_stack`, and `agent_image` are optional.
+Unregistered candidates default to both purposes. `provider` is required and must be configured and connected.
+
+`POST /api/v1/repos/batch`
+
+```json
+{
+  "provider": "gitlab",
+  "repositories": [
+    {"project_path": "team/web-app", "purposes": ["issue", "business"]}
+  ]
+}
+```
+
+The backend rescans the provider, verifies every selected path is accessible, and upserts all repositories in one transaction. Existing user/provider/path registrations are updated instead of duplicated. The response returns saved `items`, `created`, and `updated` counts. Invalid purposes or inaccessible paths reject the whole request without partial writes.
+
+`POST /api/v1/repos` remains available for compatibility:
+
+```json
+{"provider":"gitlab","kind":"business","purposes":["issue","business"],"project_path":"team/web-app","description":"Customer portal","tech_stack":["React","TypeScript"],"agent_image":"node:22"}
+```
+
+`kind` is still required for this compatibility endpoint; optional `purposes` takes precedence. When omitted, the purpose is derived from `kind`. `description`, `tech_stack`, and `agent_image` are optional. Repeated scans do not delete repositories that are no longer visible to the current OAuth account.
 
 ## Runs
 

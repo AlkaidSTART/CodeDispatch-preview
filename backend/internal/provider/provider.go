@@ -35,8 +35,22 @@ type Client interface {
 	AuthorizationURL(state, redirectURI string) string
 	ExchangeCode(context.Context, string, string) (Token, error)
 	CurrentUser(context.Context, Token) (Identity, error)
+	ListProjects(context.Context, Token) ([]Project, error)
 	GetProject(context.Context, Token, string) (Project, error)
 	GetIssue(context.Context, Token, string, int) (Issue, error)
+}
+
+type projectPayload struct {
+	ID            json.RawMessage `json:"id"`
+	Path          string          `json:"path_with_namespace"`
+	FullName      string          `json:"full_name"`
+	Name          string          `json:"name"`
+	WebURL        string          `json:"web_url"`
+	HTMLURL       string          `json:"html_url"`
+	CloneURL      string          `json:"http_url_to_repo"`
+	CloneHTTPS    string          `json:"clone_url"`
+	DefaultBranch string          `json:"default_branch"`
+	Description   string          `json:"description"`
 }
 
 type client struct {
@@ -149,21 +163,51 @@ func (c *client) CurrentUser(ctx context.Context, token Token) (Identity, error)
 	}
 	return Identity{ID: id, Username: username, Email: raw.Email}, nil
 }
+func (c *client) ListProjects(ctx context.Context, token Token) ([]Project, error) {
+	const pageSize = 100
+	const maxPages = 100
+	projects := make([]Project, 0)
+	seen := make(map[string]struct{})
+	for page := 1; page <= maxPages; page++ {
+		var endpoint string
+		switch c.name {
+		case "gitlab":
+			endpoint = fmt.Sprintf("/api/v4/projects?membership=true&min_access_level=20&simple=true&order_by=last_activity_at&sort=desc&per_page=%d&page=%d", pageSize, page)
+		case "github":
+			endpoint = fmt.Sprintf("/user/repos?affiliation=owner,collaborator,organization_member&sort=updated&per_page=%d&page=%d", pageSize, page)
+		case "gitee":
+			endpoint = fmt.Sprintf("/user/repos?type=all&sort=updated&direction=desc&per_page=%d&page=%d", pageSize, page)
+		default:
+			return nil, ErrInvalid
+		}
+		var raw []projectPayload
+		if err := c.get(ctx, token, endpoint, &raw); err != nil {
+			return nil, err
+		}
+		if len(raw) == 0 {
+			return projects, nil
+		}
+		for _, item := range raw {
+			project, err := normalizeProject(item)
+			if err != nil {
+				return nil, err
+			}
+			if _, exists := seen[project.ID]; exists {
+				continue
+			}
+			seen[project.ID] = struct{}{}
+			projects = append(projects, project)
+		}
+		if len(raw) < pageSize {
+			return projects, nil
+		}
+	}
+	return nil, ErrUnavailable
+}
+
 func (c *client) GetProject(ctx context.Context, token Token, path string) (Project, error) {
 	if !validProjectPath(path) {
 		return Project{}, ErrInvalid
-	}
-	var raw struct {
-		ID            json.RawMessage `json:"id"`
-		Path          string          `json:"path_with_namespace"`
-		FullName      string          `json:"full_name"`
-		Name          string          `json:"name"`
-		WebURL        string          `json:"web_url"`
-		HTMLURL       string          `json:"html_url"`
-		CloneURL      string          `json:"http_url_to_repo"`
-		CloneHTTPS    string          `json:"clone_url"`
-		DefaultBranch string          `json:"default_branch"`
-		Description   string          `json:"description"`
 	}
 	endpoint := "/repos/" + escapePath(path)
 	if c.name == "gitlab" {
@@ -171,14 +215,19 @@ func (c *client) GetProject(ctx context.Context, token Token, path string) (Proj
 	} else if c.name == "gitee" {
 		endpoint = "/repos/" + escapePath(path)
 	}
+	var raw projectPayload
 	if err := c.get(ctx, token, endpoint, &raw); err != nil {
 		return Project{}, err
 	}
-	var id string
+	return normalizeProject(raw)
+}
+
+func normalizeProject(raw projectPayload) (Project, error) {
+	id := ""
 	if json.Unmarshal(raw.ID, &id) != nil {
-		var n int64
-		_ = json.Unmarshal(raw.ID, &n)
-		id = fmt.Sprint(n)
+		var number int64
+		_ = json.Unmarshal(raw.ID, &number)
+		id = fmt.Sprint(number)
 	}
 	if raw.Path == "" {
 		raw.Path = raw.FullName
@@ -194,6 +243,7 @@ func (c *client) GetProject(ctx context.Context, token Token, path string) (Proj
 	}
 	return Project{ID: id, Path: raw.Path, Name: raw.Name, WebURL: raw.WebURL, CloneURL: raw.CloneURL, DefaultBranch: raw.DefaultBranch, Description: raw.Description}, nil
 }
+
 func (c *client) GetIssue(ctx context.Context, token Token, path string, number int) (Issue, error) {
 	if !validProjectPath(path) || number < 1 {
 		return Issue{}, ErrInvalid

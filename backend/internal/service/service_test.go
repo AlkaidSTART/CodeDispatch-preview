@@ -63,6 +63,28 @@ func (s *memoryStore) CreateRepository(_ context.Context, item model.Repository)
 	s.repositories = append(s.repositories, item)
 	return item, nil
 }
+func (s *memoryStore) UpsertRepositories(_ context.Context, ownerID string, items []model.Repository) ([]model.RepositoryUpsertResult, error) {
+	results := make([]model.RepositoryUpsertResult, 0, len(items))
+	for _, item := range items {
+		item.OwnerID = ownerID
+		found := false
+		for index := range s.repositories {
+			existing := s.repositories[index]
+			if existing.OwnerID == ownerID && existing.Provider == item.Provider && (existing.ProjectPath == item.ProjectPath || (item.ProviderProjectID != "" && existing.ProviderProjectID == item.ProviderProjectID)) {
+				item.ID = existing.ID
+				s.repositories[index] = item
+				results = append(results, model.RepositoryUpsertResult{Repository: item, Created: false})
+				found = true
+				break
+			}
+		}
+		if !found {
+			s.repositories = append(s.repositories, item)
+			results = append(results, model.RepositoryUpsertResult{Repository: item, Created: true})
+		}
+	}
+	return results, nil
+}
 func (s *memoryStore) ListIssuePlans(_ context.Context, ownerID, status string, limit, offset int) ([]model.IssuePlan, error) {
 	return s.listIssuePlans(ownerID, "", status, limit, offset), nil
 }
@@ -476,5 +498,90 @@ func TestSaveWorkflowLayoutRejectsInvalidWaveAndOrder(t *testing.T) {
 				t.Fatalf("SaveWorkflowLayout() error = %v, want invalid", err)
 			}
 		})
+	}
+}
+
+func TestRepositoryCandidatesMarkRegisteredRepositories(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/user/repos" {
+			http.NotFound(w, r)
+			return
+		}
+		if r.URL.Query().Get("page") == "1" {
+			_, _ = w.Write([]byte(`[{"id":11,"full_name":"team/existing","name":"existing","html_url":"https://github.test/team/existing","clone_url":"https://github.test/team/existing.git","default_branch":"main"},{"id":12,"full_name":"team/new","name":"new","html_url":"https://github.test/team/new","clone_url":"https://github.test/team/new.git","default_branch":"main"}]`))
+			return
+		}
+		_, _ = w.Write([]byte(`[]`))
+	}))
+	defer server.Close()
+
+	app, store := configuredApp(t, "http://gitlab.test")
+	ctx := configuredProvider(t, app, store, "github", server.URL, server.Client())
+	store.repositories = append(store.repositories, model.Repository{ID: "repo-1", OwnerID: "user-1", Provider: "github", ProviderProjectID: "11", ProjectPath: "team/existing", Kind: "issue", Purposes: []string{"issue"}, Name: "existing"})
+
+	items, err := app.ListProviderRepositoryCandidates(ctx, "github")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 2 {
+		t.Fatalf("items=%d", len(items))
+	}
+	byPath := map[string]model.RepositoryCandidate{}
+	for _, item := range items {
+		byPath[item.ProjectPath] = item
+	}
+	if !byPath["team/existing"].Registered || len(byPath["team/existing"].Purposes) != 1 || byPath["team/existing"].Purposes[0] != "issue" {
+		t.Fatalf("existing candidate=%+v", byPath["team/existing"])
+	}
+	if byPath["team/new"].Registered || len(byPath["team/new"].Purposes) != 2 {
+		t.Fatalf("new candidate=%+v", byPath["team/new"])
+	}
+}
+
+func TestRegisterProviderRepositoriesIsIdempotentAndSupportsMultiplePurposes(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/user/repos" {
+			http.NotFound(w, r)
+			return
+		}
+		if r.URL.Query().Get("page") == "1" {
+			_, _ = w.Write([]byte(`[{"id":21,"full_name":"team/portal","name":"portal","html_url":"https://github.test/team/portal","clone_url":"https://github.test/team/portal.git","default_branch":"main","description":"Portal"}]`))
+			return
+		}
+		_, _ = w.Write([]byte(`[]`))
+	}))
+	defer server.Close()
+
+	app, store := configuredApp(t, "http://gitlab.test")
+	ctx := configuredProvider(t, app, store, "github", server.URL, server.Client())
+	selection := []RepositorySelection{{ProjectPath: "team/portal", Purposes: []string{"business", "issue", "issue"}}}
+
+	first, err := app.RegisterProviderRepositories(ctx, "github", selection)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.Created != 1 || first.Updated != 0 || len(first.Items) != 1 {
+		t.Fatalf("first batch=%+v", first)
+	}
+	if first.Items[0].Kind != "business" || len(first.Items[0].Purposes) != 2 || first.Items[0].Purposes[0] != "issue" || first.Items[0].Purposes[1] != "business" {
+		t.Fatalf("saved repository=%+v", first.Items[0])
+	}
+	second, err := app.RegisterProviderRepositories(ctx, "github", []RepositorySelection{{ProjectPath: "team/portal", Purposes: []string{"issue"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second.Created != 0 || second.Updated != 1 || second.Items[0].Kind != "issue" {
+		t.Fatalf("second batch=%+v", second)
+	}
+	if len(store.repositories) != 1 {
+		t.Fatalf("repositories=%d", len(store.repositories))
+	}
+}
+
+func TestRegisterProviderRepositoriesRejectsInvalidPurposesBeforeProviderAccess(t *testing.T) {
+	app, _ := configuredApp(t, "http://gitlab.test")
+	_, err := app.RegisterProviderRepositories(context.Background(), "github", []RepositorySelection{{ProjectPath: "team/portal", Purposes: []string{"unknown"}}})
+	if !errors.Is(err, ErrInvalid) {
+		t.Fatalf("error=%v", err)
 	}
 }

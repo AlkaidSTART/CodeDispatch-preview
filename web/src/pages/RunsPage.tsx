@@ -6,7 +6,7 @@ export function RunsPage() {
     <PageContainer
       title="执行监控"
       badge="后续阶段"
-      description="首个多平台 MVP 支持账号连接、Issue 导入、仓库登记和拆分草案保存；任务派发与 Runner 监控尚未启用。"
+      description="首个多平台 MVP 支持账号连接、Issue 导入、仓库自动扫描登记和拆分草案保存；任务派发与 Runner 监控尚未启用。"
     >
       <section className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-neutral-200 bg-[#FAFAFA]/60 px-6 py-16 text-center">
         <span className="mb-3 flex h-10 w-10 items-center justify-center rounded-full border border-neutral-200/80 bg-white text-neutral-500">
