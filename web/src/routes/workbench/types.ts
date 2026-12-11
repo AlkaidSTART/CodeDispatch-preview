@@ -11,6 +11,13 @@ export interface WorkbenchContextItem {
   subtitle?: string
 }
 
+export interface WorkbenchAttachment {
+  id: string
+  name: string
+  size: number
+  type: string
+}
+
 export interface WorkbenchModeOption {
   id: WorkbenchModeId
   label: string
@@ -39,6 +46,7 @@ export interface WorkbenchMessage {
   mode: WorkbenchModeId
   approvalPolicy: ApprovalPolicyId
   contexts: WorkbenchContextItem[]
+  attachments: WorkbenchAttachment[]
 }
 
 export interface WorkbenchRemoteData {

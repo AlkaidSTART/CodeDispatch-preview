@@ -2,12 +2,8 @@ package service
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"fmt"
-	"io"
 	"net/http"
-	"sort"
 	"strings"
 	"time"
 
@@ -114,7 +110,12 @@ func (a *App) SaveLLMGatewayConfig(ctx context.Context, input model.LLMGatewayCo
 }
 
 func (a *App) TestLLMGateway(ctx context.Context, input model.LLMGatewayTestInput) (model.LLMGatewayTestResult, error) {
+	protocol, ok := normalizeLLMGatewayProtocol(input.Protocol)
+	if !ok {
+		return model.LLMGatewayTestResult{}, ErrInvalid
+	}
 	userID := strings.TrimSpace(auth.UserID(ctx))
+
 	var existing model.StoredLLMGatewayConfig
 	hasExisting := false
 	if userID != "" {
@@ -136,7 +137,21 @@ func (a *App) TestLLMGateway(ctx context.Context, input model.LLMGatewayTestInpu
 		}
 	} else if hasExisting && safeBaseURL(existing.BaseURL) != "" {
 		baseURL = safeBaseURL(existing.BaseURL)
-	} else {
+	} else if userID != "" {
+		if store, ok := a.store.(LLMGatewayConnectionStore); ok {
+			connections, err := store.ListLLMGatewayConnections(ctx, userID)
+			if err != nil {
+				return model.LLMGatewayTestResult{}, err
+			}
+			for _, connection := range connections {
+				if connection.Protocol == protocol {
+					baseURL = safeBaseURL(connection.BaseURL)
+					break
+				}
+			}
+		}
+	}
+	if baseURL == "" {
 		baseURL = safeBaseURL(a.cfg.LLM.BaseURL)
 	}
 	if baseURL == "" {
@@ -144,103 +159,36 @@ func (a *App) TestLLMGateway(ctx context.Context, input model.LLMGatewayTestInpu
 	}
 
 	apiKey := strings.TrimSpace(input.APIKey)
-	if apiKey == "" && hasExisting && len(existing.APIKeyEncrypted) > 0 {
-		encKey, err := auth.EncryptionKey(a.cfg.Auth.EncryptionKey)
-		if err != nil {
-			return model.LLMGatewayTestResult{}, auth.ErrNotConfigured
+	if apiKey == "" && userID != "" {
+		if store, ok := a.store.(LLMGatewayConnectionStore); ok {
+			connections, err := store.ListLLMGatewayConnections(ctx, userID)
+			if err != nil {
+				return model.LLMGatewayTestResult{}, err
+			}
+			for _, connection := range connections {
+				if connection.Protocol == protocol && safeBaseURL(connection.BaseURL) == baseURL && len(connection.APIKeyEncrypted) > 0 {
+					decrypted, decryptErr := a.decryptLLMGatewayKey(connection.APIKeyEncrypted)
+					if decryptErr != nil {
+						return model.LLMGatewayTestResult{}, decryptErr
+					}
+					apiKey = decrypted
+					break
+				}
+			}
 		}
-		plain, err := auth.Decrypt(existing.APIKeyEncrypted, encKey)
-		if err != nil {
-			return model.LLMGatewayTestResult{}, err
+	}
+	if apiKey == "" && hasExisting && protocol == LLMProtocolOpenAI && len(existing.APIKeyEncrypted) > 0 {
+		decrypted, decryptErr := a.decryptLLMGatewayKey(existing.APIKeyEncrypted)
+		if decryptErr != nil {
+			return model.LLMGatewayTestResult{}, decryptErr
 		}
-		apiKey = strings.TrimSpace(string(plain))
+		apiKey = decrypted
 	}
 	if apiKey == "" && !hasExisting {
 		apiKey = strings.TrimSpace(a.cfg.LLM.APIKey)
 	}
 
-	endpoint := llmModelsEndpoint(baseURL)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
-	if err != nil {
-		return model.LLMGatewayTestResult{}, ErrInvalid
-	}
-	req.Header.Set("Accept", "application/json")
-	if apiKey != "" {
-		req.Header.Set("Authorization", "Bearer "+apiKey)
-	}
-
-	started := time.Now()
-	resp, err := a.llmHTTPClient().Do(req)
-	latency := time.Since(started).Milliseconds()
-	if err != nil {
-		return model.LLMGatewayTestResult{
-			OK:        false,
-			LatencyMS: latency,
-			Models:    []string{},
-			Message:   fmt.Sprintf("无法连接网关：%v", err),
-		}, nil
-	}
-	defer resp.Body.Close()
-
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
-	if err != nil {
-		return model.LLMGatewayTestResult{
-			OK:        false,
-			LatencyMS: latency,
-			Models:    []string{},
-			Message:   "读取网关响应失败",
-		}, nil
-	}
-	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
-		return model.LLMGatewayTestResult{
-			OK:        false,
-			LatencyMS: latency,
-			Models:    []string{},
-			Message:   fmt.Sprintf("网关鉴权失败（HTTP %d），请检查 API Key", resp.StatusCode),
-		}, nil
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return model.LLMGatewayTestResult{
-			OK:        false,
-			LatencyMS: latency,
-			Models:    []string{},
-			Message:   fmt.Sprintf("网关返回异常状态（HTTP %d）", resp.StatusCode),
-		}, nil
-	}
-
-	var parsed struct {
-		Data []struct {
-			ID string `json:"id"`
-		} `json:"data"`
-	}
-	if err := json.Unmarshal(body, &parsed); err != nil {
-		return model.LLMGatewayTestResult{
-			OK:        false,
-			LatencyMS: latency,
-			Models:    []string{},
-			Message:   "网关响应不是标准的 OpenAI /models JSON 格式",
-		}, nil
-	}
-
-	rawModels := make([]string, 0, len(parsed.Data))
-	for _, item := range parsed.Data {
-		if id := strings.TrimSpace(item.ID); id != "" {
-			rawModels = append(rawModels, id)
-		}
-	}
-	models := normalizeModelNames(rawModels)
-	sort.Strings(models)
-
-	msg := fmt.Sprintf("连接成功，发现 %d 个可用模型", len(models))
-	if len(models) == 0 {
-		msg = "连接成功，但网关未返回可用模型列表"
-	}
-	return model.LLMGatewayTestResult{
-		OK:        true,
-		LatencyMS: latency,
-		Models:    models,
-		Message:   msg,
-	}, nil
+	return a.probeLLMGatewayProtocol(ctx, protocol, baseURL, apiKey)
 }
 
 func (a *App) envLLMGatewayConfig() model.LLMGatewayConfig {

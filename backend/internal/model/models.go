@@ -258,8 +258,9 @@ type LLMGatewayConfigInput struct {
 }
 
 type LLMGatewayTestInput struct {
-	BaseURL string `json:"base_url"`
-	APIKey  string `json:"api_key"`
+	Protocol string `json:"protocol"`
+	BaseURL  string `json:"base_url"`
+	APIKey   string `json:"api_key"`
 }
 
 type LLMGatewayTestResult struct {
@@ -281,3 +282,100 @@ type StoredLLMGatewayConfig struct {
 	ReviewModel     string
 	UpdatedAt       time.Time
 }
+
+// LLMGatewayConnection is one user-owned upstream connection. Protocol is one of
+// openai, anthropic, or gemini. Plaintext API keys are never returned.
+type LLMGatewayConnection struct {
+	ID              string     `json:"id"`
+	Name            string     `json:"name"`
+	Protocol        string     `json:"protocol"`
+	BaseURL         string     `json:"base_url"`
+	HasAPIKey       bool       `json:"has_api_key"`
+	APIKeyHint      string     `json:"api_key_hint,omitempty"`
+	AvailableModels []string   `json:"available_models"`
+	CreatedAt       *time.Time `json:"created_at,omitempty"`
+	UpdatedAt       *time.Time `json:"updated_at,omitempty"`
+}
+
+type LLMGatewayConnectionInput struct {
+	Name            string   `json:"name"`
+	Protocol        string   `json:"protocol"`
+	BaseURL         string   `json:"base_url"`
+	APIKey          string   `json:"api_key"`
+	ClearAPIKey     bool     `json:"clear_api_key"`
+	AvailableModels []string `json:"available_models"`
+}
+
+type StoredLLMGatewayConnection struct {
+	ID              string
+	UserID          string
+	Name            string
+	Protocol        string
+	BaseURL         string
+	APIKeyEncrypted []byte
+	APIKeyHint      string
+	AvailableModels []string
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
+}
+
+type LLMGatewayClientKey struct {
+	ID         string     `json:"id"`
+	Name       string     `json:"name"`
+	KeyPrefix  string     `json:"key_prefix"`
+	CreatedAt  time.Time  `json:"created_at"`
+	RevokedAt  *time.Time `json:"revoked_at,omitempty"`
+	LastUsedAt *time.Time `json:"last_used_at,omitempty"`
+}
+
+type LLMGatewayClientKeyCreated struct {
+	LLMGatewayClientKey
+	Key string `json:"key"`
+}
+
+type StoredLLMGatewayClientKey struct {
+	ID         string
+	UserID     string
+	Name       string
+	KeyHash    string
+	KeyPrefix  string
+	CreatedAt  time.Time
+	RevokedAt  *time.Time
+	LastUsedAt *time.Time
+}
+
+type LLMGatewayModel struct {
+	ID           string `json:"id"`
+	ConnectionID string `json:"connection_id"`
+	Connection   string `json:"connection_name"`
+	Protocol     string `json:"protocol"`
+}
+
+type LLMGatewayMessage struct {
+	Role    string `json:"role"`
+	Content string `json:"content"`
+}
+
+type LLMGatewayChatInput struct {
+	Model       string              `json:"model"`
+	Messages    []LLMGatewayMessage `json:"messages"`
+	Temperature *float64            `json:"temperature,omitempty"`
+	MaxTokens   int                 `json:"max_tokens,omitempty"`
+}
+
+type LLMGatewayChatOutput struct {
+	ID           string
+	Model        string
+	Text         string
+	FinishReason string
+	InputTokens  int
+	OutputTokens int
+}
+
+type LLMGatewayError struct {
+	Status  int
+	Code    string
+	Message string
+}
+
+func (e *LLMGatewayError) Error() string { return e.Message }

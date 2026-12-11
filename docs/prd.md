@@ -121,7 +121,7 @@ stateDiagram-v2
 |---|---|---|---|
 | CFG-01 | 多平台授权连接 | GitLab、GitHub、Gitee OAuth 均仅用于仓库访问授权，按当前本地账号隔离；支持连接、重新授权和断开，访问令牌使用 AES-GCM 加密存储。 | P0 |
 | CFG-02 | 仓库自动扫描与多用途登记 | 平台 OAuth 连接成功后自动扫描当前账号可访问的 GitLab/GitHub/Gitee 仓库；预览候选仓库并批量确认登记，同一仓库可同时作为 Issue 来源和目标代码仓库；记录平台、平台仓库 ID、默认分支、技术栈、仓库说明及 Agent 镜像。 | P0 |
-| CFG-03 | 多模型与 LLM 网关配置路由（`/models`） | 提供独立一级路由 `/models` 对接统一 OpenAI 兼容 LLM 网关（如 LiteLLM / new-api），支持加密保存网关 Base URL 与 API Key、一键探测连通并拉取模型列表、分别为"默认"、"任务拆分"、"Agent 编码"、"AI Review"指定模型路由。 | P0 |
+| CFG-03 | 多模型与 LLM 网关配置路由（`/models`） | 提供独立一级路由 `/models` 同时管理 OpenAI Chat Completions、Anthropic Messages、Gemini `generateContent` 三类上游连接，支持加密保存各连接 Base URL 与 API Key、一键探测连通并拉取模型列表、客户端 API Key 生成/撤销、跨协议非流式文本转发，以及分别为"默认"、"任务拆分"、"Agent 编码"、"AI Review"指定模型路由。 | P0 |
 | CFG-04 | Provider Webhook 配置与健康检查 | 按 GitLab/GitHub/Gitee adapter 配置和校验 PR/MR、CI、Issue 事件 Webhook 及中央 Runner 触发能力。 | P1 |
 | CFG-05 | 本地账号登录 | 首次使用者创建唯一用户名和密码；密码使用 bcrypt 哈希存储，通过 HttpOnly Cookie 会话登录。代码平台 OAuth 不参与平台身份认证。 | P0 |
 
@@ -212,8 +212,8 @@ flowchart LR
 | 执行机器（Runner） | 自建 Go 二进制 `codedispatch-runner` | 纯出站 HTTPS 连接，借鉴 LoopForge Runner/Sandbox 方案；先跑开发者本机，后续零协议改造部署到 Linux 服务器。 |
 | 沙箱隔离 | Docker（首期）+ Native `seatbelt`/`bwrap`（后续） | 默认非特权、`--cap-drop=ALL`、资源限额、任务级临时凭据注入与终态擦除。 |
 | Provider 集成 | Go Provider adapter 接口 | 分别对接 GitLab、GitHub、Gitee REST/OAuth/Webhook；内部统一 Issue、Repository、PullRequest/MergeRequest、CI 状态模型。 |
-| 执行侧 Agent | OpenCode（首期，后续可扩展多 CLI） | 支持 Headless CLI 运行与 OpenAI 兼容网关配置。 |
-| LLM 网关 | LiteLLM Proxy 或 new-api | 通过 `/models` 独立路由加密配置，统一多模型接口、限流与费用统计。 |
+| 执行侧 Agent | OpenCode（首期，后续可扩展多 CLI） | 支持 Headless CLI 运行；网关提供 OpenAI、Anthropic、Gemini 三类兼容入口。 |
+| LLM 网关 | 内置三协议适配层 | 通过 `/models` 管理多套 OpenAI / Anthropic / Gemini 上游连接；MVP 支持非流式文本生成，流式、tools 与多模态后续迭代。 |
 
 ---
 

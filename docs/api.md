@@ -189,6 +189,60 @@ The backend rescans the provider, verifies every selected path is accessible, an
 
 `kind` is still required for this compatibility endpoint; optional `purposes` takes precedence. When omitted, the purpose is derived from `kind`. `description`, `tech_stack`, and `agent_image` are optional. Repeated scans do not delete repositories that are no longer visible to the current OAuth account.
 
+## LLM gateway configuration
+
+All `/api/v1/llm/*` configuration calls require the local session cookie and same-origin write checks. Upstream API keys are AES-GCM encrypted at rest and are never returned in plaintext.
+
+- `GET /api/v1/llm/connections` returns `{items:[...]}` with each connection's `id`, `name`, `protocol`, `base_url`, `has_api_key`, masked `api_key_hint`, and `available_models`.
+- `POST /api/v1/llm/connections` creates a connection; `PUT /api/v1/llm/connections/{connectionId}` updates one. `protocol` is `openai`, `anthropic`, or `gemini`. Leaving `api_key` empty preserves the stored key; `clear_api_key:true` removes it.
+- `DELETE /api/v1/llm/connections/{connectionId}` deletes one owned connection.
+- `POST /api/v1/llm/test` probes the selected protocol's model-list endpoint. The body accepts `protocol`, `base_url`, and `api_key`; when the key is omitted, a saved matching connection or the legacy OpenAI configuration is used.
+- `GET /api/v1/llm/client-keys`, `POST /api/v1/llm/client-keys`, and `DELETE /api/v1/llm/client-keys/{keyId}` list, generate, and revoke gateway client keys. The plaintext key is returned only once from the create call; only its SHA-256 hash is persisted.
+
+The existing `GET/PUT /api/v1/llm/config` scene-routing endpoint remains available for compatibility.
+
+## Public multi-protocol LLM gateway
+
+Public gateway calls are authenticated with a generated client key and do not use the browser session or CSRF middleware. The same key may be supplied through the header native to the selected entry point: `Authorization: Bearer <key>`, `x-api-key: <key>`, or `x-goog-api-key: <key>`.
+
+- OpenAI: `GET /v1/models`, `POST /v1/chat/completions`
+- Anthropic: `GET /v1/models` (when `x-api-key` is present), `POST /v1/messages`
+- Gemini: `GET /v1beta/models`, `POST /v1beta/models/{model}:generateContent`
+
+Any entry point can route to any configured OpenAI, Anthropic, or Gemini upstream connection. The normalized MVP supports system/user/assistant text messages, `temperature`, and maximum output tokens only. These features return a native 400 error instead of being silently dropped: streaming/SSE, tools or function calling, image or other non-text parts, embeddings, and structured-output extensions.
+
+Model routing first matches the requested model against each connection's `available_models`. A model present in exactly one connection selects that connection; a user with only one connection may use any model name; an ambiguous or unknown model in a multi-connection account returns `model_ambiguous` or `model_not_routed`.
+
+OpenAI example:
+
+```bash
+curl http://localhost:8080/v1/chat/completions \
+  -H 'Authorization: Bearer cdgw_...' \
+  -H 'Content-Type: application/json' \
+  -d '{"model":"gpt-4.1","messages":[{"role":"user","content":"hello"}]}'
+```
+
+Anthropic example:
+
+```bash
+curl http://localhost:8080/v1/messages \
+  -H 'x-api-key: cdgw_...' \
+  -H 'anthropic-version: 2023-06-01' \
+  -H 'Content-Type: application/json' \
+  -d '{"model":"claude-sonnet-4","max_tokens":256,"messages":[{"role":"user","content":"hello"}]}'
+```
+
+Gemini example:
+
+```bash
+curl 'http://localhost:8080/v1beta/models/gemini-2.5-pro:generateContent' \
+  -H 'x-goog-api-key: cdgw_...' \
+  -H 'Content-Type: application/json' \
+  -d '{"contents":[{"role":"user","parts":[{"text":"hello"}]}]}'
+```
+
+Public gateway responses and errors use the native OpenAI, Anthropic, or Gemini JSON shape rather than the common `/api/v1` envelope.
+
 ## Runs
 
 `GET /api/v1/runs` returns user-scoped `running`, `queued`, `concurrency_cap`, and up to 100 recent `active_runs`.

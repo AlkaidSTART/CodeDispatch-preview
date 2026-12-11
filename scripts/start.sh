@@ -6,7 +6,6 @@ ROOT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 COMPOSE_FILE="${ROOT_DIR}/docker-compose.yml"
 
 FRONTEND_PORT="${FRONTEND_PORT:-5173}"
-BACKEND_PORT="${BACKEND_PORT:-8080}"
 
 usage() {
   cat <<EOF
@@ -21,8 +20,7 @@ Options:
   -h, --help    显示帮助信息
 
 Environment variables:
-  FRONTEND_PORT 前端对外端口 (默认: 5173)
-  BACKEND_PORT  后端对外端口 (默认: 8080)
+  FRONTEND_PORT 应用唯一对外端口 (默认: 5173)
 EOF
 }
 
@@ -115,15 +113,14 @@ main() {
   fi
 
   echo "[INFO] 正在通过 Docker Compose 启动前后端服务..."
-  FRONTEND_PORT="${FRONTEND_PORT}" BACKEND_PORT="${BACKEND_PORT}" \
+  FRONTEND_PORT="${FRONTEND_PORT}" \
     "${COMPOSE_CMD[@]}" "${up_args[@]}"
 
   echo ""
   echo "========================================"
   echo "  CodeDispatch 前后端服务已启动"
-  echo "  Frontend: http://localhost:${FRONTEND_PORT}"
-  echo "  Backend:  http://localhost:${BACKEND_PORT}"
-  echo "  Healthz:  http://localhost:${BACKEND_PORT}/healthz"
+  echo "  App:      http://localhost:${FRONTEND_PORT}"
+  echo "  Healthz:  http://localhost:${FRONTEND_PORT}/healthz"
   echo "========================================"
   echo "查看日志: ${COMPOSE_CMD[*]} -f ${COMPOSE_FILE} logs -f"
   echo "停止服务: ${SCRIPT_DIR}/start.sh --down"

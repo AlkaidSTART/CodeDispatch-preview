@@ -95,6 +95,10 @@ test('scans and registers selected GitHub Issues from an issue repository', asyn
 
   renderAtPath('/issues')
   await screen.findByRole('heading', { name: '任务编排' })
+  expect(
+    screen.queryByRole('heading', { name: '当前能力边界' }),
+  ).not.toBeInTheDocument()
+  expect(screen.queryByText(/本阶段可读取三平台 Issue/)).not.toBeInTheDocument()
   await user.click(screen.getByRole('button', { name: '导入 Issue' }))
   await user.selectOptions(screen.getByLabelText('来源平台'), 'github')
   await user.selectOptions(screen.getByLabelText('Issue 仓库'), 'repo-1')

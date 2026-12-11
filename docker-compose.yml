@@ -26,12 +26,12 @@ services:
     environment:
       APP_PORT: 8080
       DATABASE_DSN: ${DATABASE_DSN:-postgres://postgres:${POSTGRES_PASSWORD:-postgres}@db:5432/codedispatch?sslmode=disable}
-      CORS_ALLOW_ORIGINS: ${CORS_ALLOW_ORIGINS:-http://localhost:5173,http://localhost:3000,http://localhost}
+      FRONTEND_URL: ${FRONTEND_URL:-http://localhost:${FRONTEND_PORT:-5173}}
+      BACKEND_PUBLIC_URL: ${BACKEND_PUBLIC_URL:-http://localhost:${FRONTEND_PORT:-5173}}
+      CORS_ALLOW_ORIGINS: ${CORS_ALLOW_ORIGINS:-http://localhost:${FRONTEND_PORT:-5173},http://localhost:3000,http://localhost}
     depends_on:
       db:
         condition: service_healthy
-    ports:
-      - "${BACKEND_PORT:-8080}:8080"
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/healthz"]
       interval: 10s

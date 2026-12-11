@@ -1,6 +1,7 @@
 import { useEffect, useId, useState } from 'react'
 import {
   CheckCircleIcon,
+  KeyIcon,
   PlugsConnectedIcon,
   PlusIcon,
   TrashIcon,
@@ -10,20 +11,49 @@ import { useResetStoreOnUnmount } from '../../lib/useResetStoreOnUnmount'
 import { PageContainer } from '../../components/layout/PageContainer'
 import { Button, Field, Notice } from '../../components/ui'
 import {
+  createLLMGatewayClientKey,
+  deleteLLMGatewayConnection,
+  fetchLLMGatewayClientKeys,
   fetchLLMGatewayConfig,
+  fetchLLMGatewayConnections,
+  revokeLLMGatewayClientKey,
   saveLLMGatewayConfig,
+  saveLLMGatewayConnection,
   testLLMGateway,
 } from './api'
 import { useModelsStore } from './state/modelsStore'
-import type { LLMGatewayConfig } from './types'
+import type { LLMGatewayConnection, LLMProtocol } from './types'
 
 const INPUT_CLASS =
   'w-full rounded-lg border border-neutral-200 bg-white px-3 py-2 text-[13px] text-neutral-900 placeholder:text-neutral-400 focus:border-neutral-400 focus:outline-none'
 
-function sourceLabel(source: LLMGatewayConfig['source'] | undefined): string {
-  if (source === 'user') return '个人加密配置'
-  if (source === 'env') return '环境变量回退'
-  return '尚未配置'
+const PROTOCOL_OPTIONS: Array<{
+  value: LLMProtocol
+  label: string
+  placeholder: string
+}> = [
+  {
+    value: 'openai',
+    label: 'OpenAI Chat Completions',
+    placeholder: 'https://api.openai.com/v1',
+  },
+  {
+    value: 'anthropic',
+    label: 'Anthropic Messages',
+    placeholder: 'https://api.anthropic.com',
+  },
+  {
+    value: 'gemini',
+    label: 'Gemini generateContent',
+    placeholder: 'https://generativelanguage.googleapis.com/v1beta',
+  },
+]
+
+function protocolLabel(protocol: LLMProtocol): string {
+  return (
+    PROTOCOL_OPTIONS.find((option) => option.value === protocol)?.label ??
+    protocol
+  )
 }
 
 export function ModelsPage() {
@@ -32,7 +62,10 @@ export function ModelsPage() {
   const [newModel, setNewModel] = useState('')
   const {
     loading,
-    config,
+    connections,
+    selectedConnectionId,
+    connectionName,
+    protocol,
     baseUrl,
     clearApiKey,
     availableModels,
@@ -40,13 +73,25 @@ export function ModelsPage() {
     codingModel,
     splitModel,
     reviewModel,
-    saving,
+    clientKeys,
+    newKeyName,
+    createdKey,
+    savingConnection,
     testing,
+    deletingConnection,
+    savingRoutes,
+    savingKey,
+    revokingKeyId,
     error,
     notice,
     testResult,
-    applyConfig,
+    applyConnections,
+    applyClientKeys,
+    selectConnection,
+    applyRouteConfig,
     setLoading,
+    setConnectionName,
+    setProtocol,
     setBaseUrl,
     setClearApiKey,
     setAvailableModels,
@@ -54,27 +99,45 @@ export function ModelsPage() {
     setCodingModel,
     setSplitModel,
     setReviewModel,
-    setSaving,
+    setNewKeyName,
+    setCreatedKey,
+    setSavingConnection,
     setTesting,
+    setDeletingConnection,
+    setSavingRoutes,
+    setSavingKey,
+    setRevokingKeyId,
     setError,
     setNotice,
     setTestResult,
     reset,
   } = useModelsStore()
   const activeRef = useResetStoreOnUnmount(reset)
+  const selectedConnection = connections.find(
+    (connection) => connection.id === selectedConnectionId,
+  )
+  const protocolOption =
+    PROTOCOL_OPTIONS.find((option) => option.value === protocol) ??
+    PROTOCOL_OPTIONS[0]
 
   useEffect(() => {
     let alive = true
-    void fetchLLMGatewayConfig()
-      .then((data) => {
+    void Promise.all([
+      fetchLLMGatewayConnections(),
+      fetchLLMGatewayClientKeys(),
+      fetchLLMGatewayConfig(),
+    ])
+      .then(([loadedConnections, loadedKeys, routeConfig]) => {
         if (!alive) return
-        applyConfig(data)
+        applyConnections(loadedConnections)
+        applyClientKeys(loadedKeys)
+        applyRouteConfig(routeConfig)
         setApiKey('')
       })
       .catch((reason: unknown) => {
         if (alive) {
           setError(
-            reason instanceof Error ? reason.message : '读取 LLM 网关配置失败',
+            reason instanceof Error ? reason.message : '读取模型网关配置失败',
           )
         }
       })
@@ -84,7 +147,13 @@ export function ModelsPage() {
     return () => {
       alive = false
     }
-  }, [applyConfig, setError, setLoading])
+  }, [
+    applyClientKeys,
+    applyConnections,
+    applyRouteConfig,
+    setError,
+    setLoading,
+  ])
 
   function handleAddModel() {
     const trimmed = newModel.trim()
@@ -96,8 +165,10 @@ export function ModelsPage() {
     setNewModel('')
   }
 
-  function handleRemoveModel(target: string) {
-    setAvailableModels((current) => current.filter((item) => item !== target))
+  function handleSelectConnection(connection: LLMGatewayConnection | null) {
+    setApiKey('')
+    setNewModel('')
+    selectConnection(connection)
   }
 
   async function handleTest() {
@@ -107,6 +178,7 @@ export function ModelsPage() {
     setTesting(true)
     try {
       const result = await testLLMGateway({
+        protocol,
         base_url: baseUrl.trim(),
         api_key: apiKey.trim(),
       })
@@ -123,7 +195,7 @@ export function ModelsPage() {
     } catch (reason) {
       if (activeRef.current) {
         setError(
-          reason instanceof Error ? reason.message : '测试 LLM 网关连通性失败',
+          reason instanceof Error ? reason.message : '测试模型网关连通性失败',
         )
       }
     } finally {
@@ -131,239 +203,509 @@ export function ModelsPage() {
     }
   }
 
-  async function handleSave(event: React.FormEvent) {
+  async function refreshConnections(nextSelectedId = selectedConnectionId) {
+    const loaded = await fetchLLMGatewayConnections()
+    if (!activeRef.current) return
+    applyConnections(loaded)
+    if (nextSelectedId) {
+      const next = loaded.find((item) => item.id === nextSelectedId)
+      if (next) selectConnection(next)
+    }
+  }
+
+  async function handleSaveConnection(event: React.FormEvent) {
     event.preventDefault()
     setError('')
     setNotice('')
-    setSaving(true)
+    setSavingConnection(true)
     try {
-      const saved = await saveLLMGatewayConfig({
-        base_url: baseUrl.trim(),
-        api_key: apiKey.trim(),
-        clear_api_key: clearApiKey,
-        available_models: availableModels,
+      const saved = await saveLLMGatewayConnection(
+        {
+          name: connectionName.trim(),
+          protocol,
+          base_url: baseUrl.trim(),
+          api_key: apiKey.trim(),
+          clear_api_key: clearApiKey,
+          available_models: availableModels,
+        },
+        selectedConnectionId || undefined,
+      )
+      if (!activeRef.current) return
+      await refreshConnections(saved.id)
+      setApiKey('')
+      setClearApiKey(false)
+      setNotice('模型网关连接已加密保存')
+    } catch (reason) {
+      if (activeRef.current) {
+        setError(
+          reason instanceof Error ? reason.message : '保存模型网关连接失败',
+        )
+      }
+    } finally {
+      if (activeRef.current) setSavingConnection(false)
+    }
+  }
+
+  async function handleDeleteConnection() {
+    if (!selectedConnectionId) return
+    setError('')
+    setNotice('')
+    setDeletingConnection(true)
+    try {
+      await deleteLLMGatewayConnection(selectedConnectionId)
+      if (!activeRef.current) return
+      await refreshConnections('')
+      setNotice('模型网关连接已删除')
+    } catch (reason) {
+      if (activeRef.current) {
+        setError(
+          reason instanceof Error ? reason.message : '删除模型网关连接失败',
+        )
+      }
+    } finally {
+      if (activeRef.current) setDeletingConnection(false)
+    }
+  }
+
+  async function handleCreateClientKey(event: React.FormEvent) {
+    event.preventDefault()
+    setError('')
+    setNotice('')
+    setSavingKey(true)
+    try {
+      const created = await createLLMGatewayClientKey(newKeyName.trim())
+      if (!activeRef.current) return
+      setCreatedKey(created)
+      setNewKeyName('')
+      applyClientKeys(await fetchLLMGatewayClientKeys())
+      setNotice('客户端 API Key 已创建，请立即复制保存')
+    } catch (reason) {
+      if (activeRef.current) {
+        setError(
+          reason instanceof Error ? reason.message : '创建客户端 API Key 失败',
+        )
+      }
+    } finally {
+      if (activeRef.current) setSavingKey(false)
+    }
+  }
+
+  async function handleRevokeClientKey(keyId: string) {
+    setError('')
+    setNotice('')
+    setRevokingKeyId(keyId)
+    try {
+      await revokeLLMGatewayClientKey(keyId)
+      if (!activeRef.current) return
+      applyClientKeys(await fetchLLMGatewayClientKeys())
+      setNotice('客户端 API Key 已撤销')
+    } catch (reason) {
+      if (activeRef.current) {
+        setError(
+          reason instanceof Error ? reason.message : '撤销客户端 API Key 失败',
+        )
+      }
+    } finally {
+      if (activeRef.current) setRevokingKeyId('')
+    }
+  }
+
+  async function handleSaveRoutes(event: React.FormEvent) {
+    event.preventDefault()
+    const routeConnection = selectedConnection ?? connections[0]
+    if (!routeConnection) return
+    setError('')
+    setNotice('')
+    setSavingRoutes(true)
+    try {
+      await saveLLMGatewayConfig({
+        base_url: routeConnection.base_url,
+        api_key: '',
+        clear_api_key: false,
+        available_models: connections.flatMap(
+          (connection) => connection.available_models,
+        ),
         default_model: defaultModel.trim(),
         split_model: splitModel.trim(),
         coding_model: codingModel.trim(),
         review_model: reviewModel.trim(),
       })
       if (!activeRef.current) return
-      applyConfig(saved)
-      setApiKey('')
-      setNotice('LLM 网关与模型路由配置已加密保存')
+      setNotice('场景模型路由配置已保存')
     } catch (reason) {
       if (activeRef.current) {
         setError(
-          reason instanceof Error ? reason.message : '保存 LLM 网关配置失败',
+          reason instanceof Error ? reason.message : '保存场景模型路由失败',
         )
       }
     } finally {
-      if (activeRef.current) setSaving(false)
+      if (activeRef.current) setSavingRoutes(false)
     }
   }
 
   return (
     <PageContainer
       title="模型网关"
-      badge="OpenAI 兼容网关"
-      description="统一配置 LiteLLM / new-api 等 OpenAI 兼容网关，API Key 使用服务端 AES-GCM 加密存储，供 OpenCode 编码与后续 AI 编排使用。"
+      badge="三协议互通"
+      description="同时管理 OpenAI、Anthropic、Gemini 上游连接，并通过统一客户端 Key 提供三类兼容入口；当前 MVP 支持非流式文本生成。"
       actions={
         <span
           className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-[12px] font-medium ${
-            config?.configured
+            connections.length > 0
               ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
               : 'border-neutral-200 bg-[#FAFAFA] text-neutral-500'
           }`}
         >
-          {config?.configured ? (
-            <CheckCircleIcon size={14} weight="fill" />
-          ) : null}
-          {config?.configured ? '网关已就绪' : '待配置'}
-          <span className="text-neutral-400">·</span>
-          <span>{sourceLabel(config?.source)}</span>
+          <PlugsConnectedIcon size={14} />
+          {connections.length > 0
+            ? `${connections.length} 个上游连接`
+            : '待配置'}
         </span>
       }
     >
       {error ? <Notice tone="error">{error}</Notice> : null}
       {notice ? <Notice tone="success">{notice}</Notice> : null}
-      {testResult ? (
-        <Notice tone={testResult.ok ? 'success' : 'error'}>
-          {testResult.message}（耗时 {testResult.latency_ms} ms）
-        </Notice>
-      ) : null}
 
       {loading ? (
-        <div className="rounded-2xl border border-neutral-200/80 bg-white px-5 py-8 text-[13px] text-neutral-500">
+        <div className="rounded-2xl border border-neutral-200/80 bg-white p-8 text-center text-[13px] text-neutral-500">
           正在读取模型网关配置…
         </div>
       ) : (
-        <form
-          onSubmit={(event) => void handleSave(event)}
-          className="space-y-5"
-        >
-          {/* Gateway connection */}
+        <div className="space-y-5">
           <section className="rounded-2xl border border-neutral-200/80 bg-white p-5">
-            <div className="flex flex-col justify-between gap-3 border-b border-neutral-100 pb-4 sm:flex-row sm:items-center">
+            <div className="flex flex-col gap-3 border-b border-neutral-100 pb-4 sm:flex-row sm:items-center sm:justify-between">
               <div>
                 <h2 className="text-[14px] font-medium text-neutral-950">
-                  网关接入信息
+                  上游协议连接
                 </h2>
                 <p className="mt-1 text-[12.5px] text-neutral-500">
-                  支持任意 OpenAI 兼容接口（例如 LiteLLM、new-api
-                  或内网代理），通常以
-                  <code className="mx-1 rounded bg-neutral-100 px-1.5 py-0.5 text-[11.5px] text-neutral-700">
-                    /v1
-                  </code>
-                  结尾。
+                  每套连接独立保存协议、地址、密钥和模型清单，模型路由按连接清单消歧。
                 </p>
               </div>
               <Button
                 variant="secondary"
-                size="sm"
-                leadingIcon={<PlugsConnectedIcon size={15} />}
-                disabled={testing || !baseUrl.trim()}
-                onClick={() => void handleTest()}
+                size="md"
+                leadingIcon={<PlusIcon size={14} />}
+                onClick={() => handleSelectConnection(null)}
               >
-                {testing ? '探测中…' : '测试连通并拉取模型'}
+                新增连接
               </Button>
             </div>
 
-            <div className="mt-4 grid gap-4 sm:grid-cols-2">
-              <Field label="网关地址（Base URL）">
-                <input
-                  type="url"
-                  required
-                  value={baseUrl}
-                  onChange={(event) => setBaseUrl(event.target.value)}
-                  placeholder="https://llm-gateway.example.com/v1"
-                  className={INPUT_CLASS}
-                />
-              </Field>
+            {connections.length > 0 ? (
+              <div className="mt-4 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                {connections.map((connection) => (
+                  <button
+                    key={connection.id}
+                    type="button"
+                    onClick={() => handleSelectConnection(connection)}
+                    className={`rounded-xl border px-3 py-3 text-left transition-colors ${
+                      connection.id === selectedConnectionId
+                        ? 'border-neutral-900 bg-neutral-900 text-white'
+                        : 'border-neutral-200 bg-[#FAFAFA] text-neutral-900 hover:border-neutral-300'
+                    }`}
+                  >
+                    <span className="block truncate text-[13px] font-medium">
+                      {connection.name}
+                    </span>
+                    <span
+                      className={`mt-1 block text-[11.5px] ${
+                        connection.id === selectedConnectionId
+                          ? 'text-neutral-300'
+                          : 'text-neutral-500'
+                      }`}
+                    >
+                      {protocolLabel(connection.protocol)} ·{' '}
+                      {connection.available_models.length} 个模型
+                    </span>
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <p className="mt-4 rounded-xl border border-dashed border-neutral-200 p-4 text-[12.5px] text-neutral-500">
+                尚未配置上游连接。请选择协议并新增第一条连接。
+              </p>
+            )}
 
-              <Field label="网关 API Key">
-                <div className="space-y-2">
+            <form onSubmit={handleSaveConnection} className="mt-5 space-y-4">
+              <div className="grid gap-4 sm:grid-cols-2">
+                <Field label="连接名称">
+                  <input
+                    type="text"
+                    value={connectionName}
+                    onChange={(event) => setConnectionName(event.target.value)}
+                    placeholder="例如 OpenAI 主线路"
+                    className={INPUT_CLASS}
+                  />
+                </Field>
+                <Field label="协议类型">
+                  <select
+                    value={protocol}
+                    onChange={(event) =>
+                      setProtocol(event.target.value as LLMProtocol)
+                    }
+                    className={INPUT_CLASS}
+                  >
+                    {PROTOCOL_OPTIONS.map((option) => (
+                      <option key={option.value} value={option.value}>
+                        {option.label}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+                <Field label="网关地址（Base URL）">
+                  <input
+                    type="url"
+                    value={baseUrl}
+                    onChange={(event) => setBaseUrl(event.target.value)}
+                    placeholder={protocolOption.placeholder}
+                    className={INPUT_CLASS}
+                  />
+                </Field>
+                <Field label="上游 API Key">
                   <input
                     type="password"
-                    autoComplete="off"
                     value={apiKey}
-                    disabled={clearApiKey}
                     onChange={(event) => setApiKey(event.target.value)}
                     placeholder={
-                      config?.has_api_key
-                        ? `已加密保存（${config.api_key_hint || '****'}），留空则保持不变`
-                        : 'sk-...'
+                      selectedConnection?.has_api_key
+                        ? `已保存 ${selectedConnection.api_key_hint ?? ''}，留空保留`
+                        : '输入上游 API Key'
                     }
                     className={INPUT_CLASS}
                   />
-                  {config?.has_api_key ? (
-                    <label className="inline-flex cursor-pointer items-center gap-2 text-[12px] text-neutral-500">
-                      <input
-                        type="checkbox"
-                        checked={clearApiKey}
-                        onChange={(event) => {
-                          setClearApiKey(event.target.checked)
-                          if (event.target.checked) setApiKey('')
-                        }}
-                        className="rounded border-neutral-300"
-                      />
-                      <span>保存时清空已存储的 API Key</span>
-                    </label>
+                </Field>
+              </div>
+
+              {selectedConnection?.has_api_key ? (
+                <label className="flex items-center gap-2 text-[12.5px] text-neutral-600">
+                  <input
+                    type="checkbox"
+                    checked={clearApiKey}
+                    onChange={(event) => setClearApiKey(event.target.checked)}
+                  />
+                  清空已保存的上游 API Key
+                </label>
+              ) : null}
+
+              <div className="rounded-xl border border-neutral-100 bg-[#FCFCFC] p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-[13px] font-medium text-neutral-900">
+                    可用模型
+                  </h3>
+                  {testResult ? (
+                    <span
+                      className={`inline-flex items-center gap-1 text-[12px] ${
+                        testResult.ok ? 'text-emerald-700' : 'text-red-600'
+                      }`}
+                    >
+                      {testResult.ok ? <CheckCircleIcon size={14} /> : null}
+                      {testResult.message}（耗时 {testResult.latency_ms} ms）
+                    </span>
                   ) : null}
                 </div>
-              </Field>
-            </div>
+                <div className="mt-3 flex flex-wrap gap-2">
+                  {availableModels.length > 0 ? (
+                    availableModels.map((modelName) => (
+                      <span
+                        key={modelName}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-200 bg-white px-2.5 py-1 text-[12px] font-medium text-neutral-800"
+                      >
+                        <span>{modelName}</span>
+                        <button
+                          type="button"
+                          aria-label={`移除模型 ${modelName}`}
+                          onClick={() =>
+                            setAvailableModels((current) =>
+                              current.filter((item) => item !== modelName),
+                            )
+                          }
+                          className="rounded p-0.5 text-neutral-400 transition-colors hover:bg-neutral-200/70 hover:text-neutral-800"
+                        >
+                          <XIcon size={12} />
+                        </button>
+                      </span>
+                    ))
+                  ) : (
+                    <p className="text-[12.5px] text-neutral-400">
+                      暂无可用模型，请测试拉取或手动添加。
+                    </p>
+                  )}
+                </div>
+                <div className="mt-4 flex flex-col gap-2 sm:flex-row">
+                  <input
+                    type="text"
+                    value={newModel}
+                    onChange={(event) => setNewModel(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter') {
+                        event.preventDefault()
+                        handleAddModel()
+                      }
+                    }}
+                    placeholder="输入模型 ID，例如 gpt-4.1 / claude-sonnet-4"
+                    className={`${INPUT_CLASS} sm:max-w-md`}
+                  />
+                  <Button
+                    variant="secondary"
+                    size="md"
+                    leadingIcon={<PlusIcon size={14} />}
+                    onClick={handleAddModel}
+                    disabled={!newModel.trim()}
+                  >
+                    添加模型
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="md"
+                    onClick={handleTest}
+                    disabled={testing || !baseUrl.trim()}
+                  >
+                    {testing ? '测试中…' : '测试连通并拉取模型'}
+                  </Button>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  {selectedConnectionId ? (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="md"
+                      leadingIcon={<TrashIcon size={14} />}
+                      onClick={handleDeleteConnection}
+                      disabled={deletingConnection}
+                    >
+                      {deletingConnection ? '删除中…' : '删除连接'}
+                    </Button>
+                  ) : null}
+                </div>
+                <Button
+                  type="submit"
+                  disabled={
+                    savingConnection ||
+                    !connectionName.trim() ||
+                    !baseUrl.trim()
+                  }
+                >
+                  {savingConnection
+                    ? '保存中…'
+                    : selectedConnectionId
+                      ? '保存连接'
+                      : '创建连接'}
+                </Button>
+              </div>
+            </form>
           </section>
 
-          {/* Available models */}
           <section className="rounded-2xl border border-neutral-200/80 bg-white p-5">
             <div className="border-b border-neutral-100 pb-4">
-              <h2 className="text-[14px] font-medium text-neutral-950">
-                可用模型清单
+              <h2 className="flex items-center gap-2 text-[14px] font-medium text-neutral-950">
+                <KeyIcon size={16} /> 客户端 API Key
               </h2>
               <p className="mt-1 text-[12.5px] text-neutral-500">
-                点击上方「测试连通并拉取模型」自动发现网关模型，也可以手动添加自定义模型
-                ID。
+                OpenAI 使用 Bearer，Anthropic 使用 x-api-key，Gemini 使用
+                x-goog-api-key；明文仅在创建时显示一次。
               </p>
             </div>
 
-            <div className="mt-4 flex flex-wrap gap-2">
-              {availableModels.length > 0 ? (
-                availableModels.map((modelName) => (
-                  <span
-                    key={modelName}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-200 bg-[#FAFAFA] px-2.5 py-1 text-[12px] font-medium text-neutral-800"
+            <form
+              onSubmit={handleCreateClientKey}
+              className="mt-4 flex flex-col gap-2 sm:flex-row"
+            >
+              <input
+                aria-label="Key 名称"
+                type="text"
+                value={newKeyName}
+                onChange={(event) => setNewKeyName(event.target.value)}
+                placeholder="例如 OpenCode Runner"
+                className={`${INPUT_CLASS} sm:max-w-sm`}
+              />
+              <Button type="submit" disabled={savingKey || !newKeyName.trim()}>
+                {savingKey ? '生成中…' : '生成客户端 Key'}
+              </Button>
+            </form>
+
+            {createdKey ? (
+              <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-4">
+                <p className="text-[12.5px] font-medium text-amber-900">
+                  新客户端 Key（仅显示一次）
+                </p>
+                <input
+                  aria-label="新客户端 Key（仅显示一次）"
+                  readOnly
+                  value={createdKey.key}
+                  className="mt-2 w-full rounded-lg border border-amber-200 bg-white px-3 py-2 font-mono text-[12px] text-neutral-900"
+                />
+                <button
+                  type="button"
+                  onClick={() => setCreatedKey(null)}
+                  className="mt-2 text-[12px] font-medium text-amber-800 underline"
+                >
+                  我已保存，隐藏该 Key
+                </button>
+              </div>
+            ) : null}
+
+            <div className="mt-4 space-y-2">
+              {clientKeys.length > 0 ? (
+                clientKeys.map((key) => (
+                  <div
+                    key={key.id}
+                    className="flex flex-col gap-2 rounded-xl border border-neutral-200 px-3 py-3 sm:flex-row sm:items-center sm:justify-between"
                   >
-                    <span>{modelName}</span>
-                    <button
-                      type="button"
-                      aria-label={`移除模型 ${modelName}`}
-                      onClick={() => handleRemoveModel(modelName)}
-                      className="rounded p-0.5 text-neutral-400 transition-colors hover:bg-neutral-200/70 hover:text-neutral-800"
-                    >
-                      <XIcon size={12} />
-                    </button>
-                  </span>
+                    <div>
+                      <p className="text-[13px] font-medium text-neutral-900">
+                        {key.name}
+                      </p>
+                      <p className="mt-0.5 font-mono text-[11.5px] text-neutral-500">
+                        {key.key_prefix}
+                        {key.revoked_at ? ' · 已撤销' : ' · 可用'}
+                      </p>
+                    </div>
+                    {!key.revoked_at ? (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => handleRevokeClientKey(key.id)}
+                        disabled={revokingKeyId === key.id}
+                      >
+                        {revokingKeyId === key.id ? '撤销中…' : '撤销'}
+                      </Button>
+                    ) : null}
+                  </div>
                 ))
               ) : (
                 <p className="text-[12.5px] text-neutral-400">
-                  暂无可用模型，请拉取或手动添加。
+                  暂无客户端 Key。生成后即可被 OpenCode 或 Runner 调用。
                 </p>
               )}
             </div>
-
-            <div className="mt-4 flex flex-col gap-2 sm:flex-row">
-              <input
-                type="text"
-                value={newModel}
-                onChange={(event) => setNewModel(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === 'Enter') {
-                    event.preventDefault()
-                    handleAddModel()
-                  }
-                }}
-                placeholder="输入模型 ID，例如 claude-sonnet-4 / gpt-4.1 / deepseek-coder"
-                className={`${INPUT_CLASS} sm:max-w-md`}
-              />
-              <Button
-                variant="secondary"
-                size="md"
-                leadingIcon={<PlusIcon size={14} />}
-                onClick={handleAddModel}
-                disabled={!newModel.trim()}
-              >
-                添加模型
-              </Button>
-              {availableModels.length > 0 ? (
-                <Button
-                  variant="ghost"
-                  size="md"
-                  leadingIcon={<TrashIcon size={14} />}
-                  onClick={() => setAvailableModels([])}
-                >
-                  清空清单
-                </Button>
-              ) : null}
-            </div>
           </section>
 
-          {/* Scenario routing */}
-          <section className="rounded-2xl border border-neutral-200/80 bg-white p-5">
+          <form
+            onSubmit={handleSaveRoutes}
+            className="rounded-2xl border border-neutral-200/80 bg-white p-5"
+          >
             <div className="border-b border-neutral-100 pb-4">
               <h2 className="text-[14px] font-medium text-neutral-950">
                 场景模型路由
               </h2>
               <p className="mt-1 text-[12.5px] text-neutral-500">
-                为不同编排阶段指定默认模型；未单独指定的阶段将回退到「全局默认模型」。
+                保留现有编排阶段路由配置；模型清单汇总自所有上游连接。
               </p>
             </div>
-
             <datalist id={modelListId}>
-              {availableModels.map((modelName) => (
-                <option key={modelName} value={modelName} />
-              ))}
+              {connections.flatMap((connection) =>
+                connection.available_models.map((modelName) => (
+                  <option
+                    key={`${connection.id}-${modelName}`}
+                    value={modelName}
+                  />
+                )),
+              )}
             </datalist>
-
             <div className="mt-4 grid gap-4 sm:grid-cols-2">
               <Field label="全局默认模型（Default）">
                 <input
@@ -371,52 +713,47 @@ export function ModelsPage() {
                   list={modelListId}
                   value={defaultModel}
                   onChange={(event) => setDefaultModel(event.target.value)}
-                  placeholder="例如 claude-sonnet-4"
                   className={INPUT_CLASS}
                 />
               </Field>
-
               <Field label="Agent 编码模型（OpenCode Coding）">
                 <input
                   type="text"
                   list={modelListId}
                   value={codingModel}
                   onChange={(event) => setCodingModel(event.target.value)}
-                  placeholder="留空则使用全局默认模型"
                   className={INPUT_CLASS}
                 />
               </Field>
-
               <Field label="任务拆分模型（Issue Split）">
                 <input
                   type="text"
                   list={modelListId}
                   value={splitModel}
                   onChange={(event) => setSplitModel(event.target.value)}
-                  placeholder="留空则使用全局默认模型"
                   className={INPUT_CLASS}
                 />
               </Field>
-
               <Field label="AI Review 模型（Diff 初审）">
                 <input
                   type="text"
                   list={modelListId}
                   value={reviewModel}
                   onChange={(event) => setReviewModel(event.target.value)}
-                  placeholder="留空则使用全局默认模型"
                   className={INPUT_CLASS}
                 />
               </Field>
             </div>
-          </section>
-
-          <div className="flex items-center justify-end gap-3">
-            <Button type="submit" disabled={saving || !baseUrl.trim()}>
-              {saving ? '保存中…' : '保存网关配置'}
-            </Button>
-          </div>
-        </form>
+            <div className="mt-4 flex justify-end">
+              <Button
+                type="submit"
+                disabled={savingRoutes || connections.length === 0}
+              >
+                {savingRoutes ? '保存中…' : '保存场景路由'}
+              </Button>
+            </div>
+          </form>
+        </div>
       )}
     </PageContainer>
   )

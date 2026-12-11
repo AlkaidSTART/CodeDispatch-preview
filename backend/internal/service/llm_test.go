@@ -17,7 +17,9 @@ import (
 
 type memoryLLMStore struct {
 	Store
-	configs map[string]model.StoredLLMGatewayConfig
+	configs     map[string]model.StoredLLMGatewayConfig
+	connections map[string]model.StoredLLMGatewayConnection
+	clientKeys  map[string]model.StoredLLMGatewayClientKey
 }
 
 func (m *memoryLLMStore) ListCredentials(context.Context, string) ([]auth.Credential, error) {
@@ -41,7 +43,7 @@ func (m *memoryLLMStore) UpsertLLMGatewayConfig(_ context.Context, userID string
 
 func newLLMTestApp(t *testing.T, llmCfg config.LLMConfig) (*App, *memoryLLMStore) {
 	t.Helper()
-	store := &memoryLLMStore{configs: map[string]model.StoredLLMGatewayConfig{}}
+	store := &memoryLLMStore{configs: map[string]model.StoredLLMGatewayConfig{}, connections: map[string]model.StoredLLMGatewayConnection{}, clientKeys: map[string]model.StoredLLMGatewayClientKey{}}
 	cfg := &config.Config{
 		Auth: config.AuthConfig{
 			EncryptionKey: "12345678901234567890123456789012",

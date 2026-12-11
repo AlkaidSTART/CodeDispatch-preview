@@ -17,7 +17,7 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-test('loads configured models and context items, lets user select options and send a message', async () => {
+test('selects a repository, associates an issue, uploads files and sends the full context', async () => {
   const user = userEvent.setup()
   vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
     const url = String(input)
@@ -49,6 +49,11 @@ test('loads configured models and context items, lets user select options and se
               name: 'Portal Web',
               project_path: 'group/portal-web',
             },
+            {
+              id: 'repo-2',
+              name: 'Admin Console',
+              project_path: 'group/admin-console',
+            },
           ],
         },
       })
@@ -77,7 +82,8 @@ test('loads configured models and context items, lets user select options and se
   const textarea =
     await screen.findByPlaceholderText('聊聊你的想法，或交给我一件事')
   expect(textarea).toBeInTheDocument()
-  expect(screen.getByRole('button', { name: '发送消息' })).toBeDisabled()
+  const sendButton = screen.getByRole('button', { name: '发送消息' })
+  expect(sendButton).toBeDisabled()
 
   // Wait for default model from /api/v1/llm/config
   const modelButton = screen.getByRole('button', { name: '选择模型' })
@@ -91,28 +97,80 @@ test('loads configured models and context items, lets user select options and se
   )
   expect(modelButton).toHaveTextContent('claude-4-sonnet')
 
-  // Attach repo and issue via + picker, then remove issue
-  await user.click(screen.getByRole('button', { name: '添加上下文' }))
-  const contextMenu = screen.getByRole('menu', { name: '关联仓库与 Issue' })
+  // The + button now opens a file picker instead of a context menu.
+  const uploadButton = screen.getByRole('button', { name: '上传文件' })
+  await user.click(uploadButton)
+  expect(screen.queryByRole('menu')).not.toBeInTheDocument()
+
+  await user.upload(screen.getByLabelText('选择要上传的文件'), [
+    new File(['requirements'], 'requirements.md', {
+      type: 'text/markdown',
+    }),
+    new File(['image'], 'mock.png', { type: 'image/png' }),
+  ])
+  const selectedFiles = screen.getByLabelText('已选择文件')
+  expect(within(selectedFiles).getByText('requirements.md')).toBeInTheDocument()
+  expect(within(selectedFiles).getByText('mock.png')).toBeInTheDocument()
+  expect(sendButton).toBeEnabled()
+
+  await user.click(screen.getByRole('button', { name: '移除文件 mock.png' }))
+  expect(within(selectedFiles).queryByText('mock.png')).not.toBeInTheDocument()
+
+  // Repository selection is single-select and keeps independent Issue state.
+  const repoButton = screen.getByRole('button', { name: '选择仓库' })
+  await user.click(repoButton)
+  let repoMenu = screen.getByRole('menu', { name: '仓库列表' })
   await user.click(
-    within(contextMenu).getByRole('menuitemcheckbox', { name: 'Portal Web' }),
+    await within(repoMenu).findByRole('menuitemradio', { name: 'Portal Web' }),
   )
+  expect(repoButton).toHaveTextContent('Portal Web')
+
+  await user.click(repoButton)
+  repoMenu = screen.getByRole('menu', { name: '仓库列表' })
   await user.click(
-    within(contextMenu).getByRole('menuitemcheckbox', {
+    within(repoMenu).getByRole('menuitemradio', { name: 'Admin Console' }),
+  )
+  const attachedBar = screen.getByLabelText('已关联上下文')
+  expect(within(attachedBar).getByText('Admin Console')).toBeInTheDocument()
+  expect(within(attachedBar).queryByText('Portal Web')).not.toBeInTheDocument()
+
+  await user.click(repoButton)
+  repoMenu = screen.getByRole('menu', { name: '仓库列表' })
+  await user.click(
+    within(repoMenu).getByRole('menuitemradio', { name: 'Portal Web' }),
+  )
+
+  await user.click(repoButton)
+  repoMenu = screen.getByRole('menu', { name: '仓库列表' })
+  await user.click(
+    within(repoMenu).getByRole('menuitemradio', { name: '不选择仓库' }),
+  )
+  expect(within(attachedBar).queryByText('Portal Web')).not.toBeInTheDocument()
+
+  await user.click(repoButton)
+  repoMenu = screen.getByRole('menu', { name: '仓库列表' })
+  await user.click(
+    within(repoMenu).getByRole('menuitemradio', { name: 'Portal Web' }),
+  )
+
+  const refreshedAttachedBar = screen.getByLabelText('已关联上下文')
+  const issueButton = screen.getByRole('button', { name: '关联 Issue' })
+  await user.click(issueButton)
+  const issueMenu = screen.getByRole('menu', { name: 'Issue 列表' })
+  await user.click(
+    await within(issueMenu).findByRole('menuitemcheckbox', {
       name: '#42 支持工作台首屏',
     }),
   )
-  const attachedBar = screen.getByLabelText('已关联上下文')
-  expect(within(attachedBar).getByText('Portal Web')).toBeInTheDocument()
   expect(
-    within(attachedBar).getByText('#42 支持工作台首屏'),
+    within(refreshedAttachedBar).getByText('#42 支持工作台首屏'),
   ).toBeInTheDocument()
 
   await user.click(
     screen.getByRole('button', { name: '移除上下文 #42 支持工作台首屏' }),
   )
   expect(
-    within(attachedBar).queryByText('#42 支持工作台首屏'),
+    within(refreshedAttachedBar).queryByText('#42 支持工作台首屏'),
   ).not.toBeInTheDocument()
 
   // Switch mode and approval policy
@@ -146,10 +204,16 @@ test('loads configured models and context items, lets user select options and se
   expect(screen.getByText(/工作模式：需求拆解/)).toBeInTheDocument()
   expect(screen.getByText(/审批策略：仅规划/)).toBeInTheDocument()
   expect(screen.getByText(/关联上下文：Portal Web/)).toBeInTheDocument()
+  expect(screen.getByText(/已选择文件：requirements.md/)).toBeInTheDocument()
+  expect(screen.getByLabelText('消息附件')).toHaveTextContent('requirements.md')
 
-  // Reset conversation back to welcome screen
+  // Reset conversation back to welcome screen and clear all pending context.
   await user.click(screen.getByRole('button', { name: '新建对话' }))
   expect(screen.getByLabelText('快捷任务建议')).toBeInTheDocument()
+  expect(screen.queryByLabelText('已选择文件')).not.toBeInTheDocument()
+  expect(screen.getByRole('button', { name: '选择仓库' })).toHaveTextContent(
+    '选择仓库',
+  )
 })
 
 test('fills composer from quick prompt chip and degrades gracefully when gateway is unconfigured', async () => {

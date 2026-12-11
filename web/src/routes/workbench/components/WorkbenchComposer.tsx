@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import type { KeyboardEvent } from 'react'
+import type { ChangeEvent, KeyboardEvent } from 'react'
 import { Link } from '@tanstack/react-router'
 import {
   ArrowUpIcon,
@@ -8,6 +8,7 @@ import {
   CheckIcon,
   GitBranchIcon,
   KanbanIcon,
+  PaperclipIcon,
   PlusIcon,
   ShieldCheckIcon,
   SparkleIcon,
@@ -17,11 +18,12 @@ import {
   APPROVAL_POLICIES,
   WORKBENCH_MODES,
   type ApprovalPolicyId,
+  type WorkbenchAttachment,
   type WorkbenchContextItem,
   type WorkbenchModeId,
 } from '../types'
 
-type OpenMenu = 'context' | 'model' | 'mode' | 'approval' | null
+type OpenMenu = 'repo' | 'issue' | 'model' | 'mode' | 'approval' | null
 
 export interface WorkbenchComposerProps {
   value: string
@@ -38,10 +40,29 @@ export interface WorkbenchComposerProps {
   availableRepos: WorkbenchContextItem[]
   availableIssues: WorkbenchContextItem[]
   attachedContexts: WorkbenchContextItem[]
-  onToggleContext: (item: WorkbenchContextItem) => void
+  attachments: WorkbenchAttachment[]
+  onSelectRepository: (item: WorkbenchContextItem | null) => void
+  onToggleIssue: (item: WorkbenchContextItem) => void
   onRemoveContext: (id: string) => void
+  onAddAttachments: (items: WorkbenchAttachment[]) => void
+  onRemoveAttachment: (id: string) => void
   compact?: boolean
   menuPlacement?: 'top' | 'bottom'
+}
+
+function formatFileSize(size: number): string {
+  if (size < 1024) return `${size} B`
+  if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`
+  return `${(size / (1024 * 1024)).toFixed(1)} MB`
+}
+
+function attachmentFromFile(file: File): WorkbenchAttachment {
+  return {
+    id: `file:${file.name}:${file.size}:${file.lastModified}:${file.type}`,
+    name: file.name,
+    size: file.size,
+    type: file.type,
+  }
 }
 
 export function WorkbenchComposer({
@@ -59,22 +80,29 @@ export function WorkbenchComposer({
   availableRepos,
   availableIssues,
   attachedContexts,
-  onToggleContext,
+  attachments,
+  onSelectRepository,
+  onToggleIssue,
   onRemoveContext,
+  onAddAttachments,
+  onRemoveAttachment,
   compact = false,
   menuPlacement = 'bottom',
 }: WorkbenchComposerProps) {
   const [openMenu, setOpenMenu] = useState<OpenMenu>(null)
   const containerRef = useRef<HTMLDivElement>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
+  const fileInputRef = useRef<HTMLInputElement>(null)
 
-  const canSubmit = value.trim().length > 0
+  const canSubmit = value.trim().length > 0 || attachments.length > 0
   const activeMode =
     WORKBENCH_MODES.find((item) => item.id === mode) ?? WORKBENCH_MODES[0]
   const activePolicy =
     APPROVAL_POLICIES.find((item) => item.id === approvalPolicy) ??
     APPROVAL_POLICIES[0]
-  const attachedIds = new Set(attachedContexts.map((item) => item.id))
+  const activeRepository = attachedContexts.find((item) => item.kind === 'repo')
+  const activeIssues = attachedContexts.filter((item) => item.kind === 'issue')
+  const attachedIssueIds = new Set(activeIssues.map((item) => item.id))
 
   useEffect(() => {
     if (!openMenu) return
@@ -126,10 +154,24 @@ export function WorkbenchComposer({
     }
   }
 
+  function handleFileChange(event: ChangeEvent<HTMLInputElement>) {
+    const files = Array.from(event.target.files ?? []).map(attachmentFromFile)
+    if (files.length > 0) {
+      onAddAttachments(files)
+    }
+    event.target.value = ''
+  }
+
   const popoverPositionClass =
     menuPlacement === 'top' ? 'bottom-full mb-2' : 'top-full mt-2'
 
   const modelButtonLabel = selectedModel || '模型'
+  const issueButtonLabel =
+    activeIssues.length === 0
+      ? '关联 Issue'
+      : activeIssues.length === 1
+        ? activeIssues[0].label
+        : `已关联 ${activeIssues.length} 个 Issue`
 
   return (
     <div
@@ -173,6 +215,38 @@ export function WorkbenchComposer({
         </div>
       ) : null}
 
+      {attachments.length > 0 ? (
+        <div
+          className="mb-2.5 flex flex-wrap items-center gap-1.5"
+          aria-label="已选择文件"
+        >
+          {attachments.map((item) => (
+            <span
+              key={item.id}
+              className="inline-flex max-w-[280px] items-center gap-1.5 rounded-lg border border-neutral-200/80 bg-[#F7F7F7] px-2.5 py-1 text-[12px] text-neutral-700"
+            >
+              <PaperclipIcon
+                size={13}
+                weight="regular"
+                className="shrink-0 text-neutral-500"
+              />
+              <span className="truncate">{item.name}</span>
+              <span className="shrink-0 text-[10.5px] text-neutral-400">
+                {formatFileSize(item.size)}
+              </span>
+              <button
+                type="button"
+                aria-label={`移除文件 ${item.name}`}
+                onClick={() => onRemoveAttachment(item.id)}
+                className="ml-0.5 rounded p-0.5 text-neutral-400 transition-colors hover:bg-neutral-200/70 hover:text-neutral-800"
+              >
+                <XIcon size={11} weight="bold" />
+              </button>
+            </span>
+          ))}
+        </div>
+      ) : null}
+
       <textarea
         ref={textareaRef}
         value={value}
@@ -186,43 +260,98 @@ export function WorkbenchComposer({
 
       <div className="mt-2 flex items-center justify-between gap-2 pt-1">
         <div className="flex flex-wrap items-center gap-1">
-          {/* + Context Picker */}
+          <input
+            ref={fileInputRef}
+            type="file"
+            multiple
+            aria-label="选择要上传的文件"
+            onChange={handleFileChange}
+            className="hidden"
+          />
+
+          {/* File upload */}
+          <button
+            type="button"
+            aria-label="上传文件"
+            title="上传文件"
+            onClick={() => fileInputRef.current?.click()}
+            className="flex h-8 w-8 items-center justify-center rounded-lg text-neutral-500 transition-colors hover:bg-neutral-100 hover:text-neutral-900"
+          >
+            <PlusIcon size={17} weight="regular" />
+          </button>
+
+          {/* Repository Selector */}
           <div className="relative">
             <button
               type="button"
-              aria-label="添加上下文"
+              aria-label="选择仓库"
               aria-haspopup="menu"
-              aria-expanded={openMenu === 'context'}
+              aria-expanded={openMenu === 'repo'}
               onClick={() =>
-                setOpenMenu((prev) => (prev === 'context' ? null : 'context'))
+                setOpenMenu((prev) => (prev === 'repo' ? null : 'repo'))
               }
-              className={`flex h-8 w-8 items-center justify-center rounded-lg text-neutral-500 transition-colors hover:bg-neutral-100 hover:text-neutral-900 ${
-                openMenu === 'context' ? 'bg-neutral-100 text-neutral-900' : ''
+              className={`flex h-8 max-w-[180px] items-center gap-1.5 rounded-lg px-2.5 text-[13px] text-neutral-500 transition-colors hover:bg-neutral-100 hover:text-neutral-900 ${
+                openMenu === 'repo' ? 'bg-neutral-100 text-neutral-900' : ''
               }`}
             >
-              <PlusIcon size={17} weight="regular" />
+              <GitBranchIcon size={16} weight="regular" className="shrink-0" />
+              <span className="truncate">
+                {activeRepository?.label ?? '选择仓库'}
+              </span>
+              <CaretDownIcon
+                size={12}
+                weight="bold"
+                className="shrink-0 opacity-70"
+              />
             </button>
 
-            {openMenu === 'context' ? (
+            {openMenu === 'repo' ? (
               <div
                 role="menu"
-                aria-label="关联仓库与 Issue"
-                className={`absolute left-0 z-30 w-72 rounded-xl border border-neutral-200/90 bg-white p-2 shadow-[0_10px_32px_rgba(0,0,0,0.08)] ${popoverPositionClass}`}
+                aria-label="仓库列表"
+                className={`absolute left-0 z-30 w-72 rounded-xl border border-neutral-200/90 bg-white p-1.5 shadow-[0_10px_32px_rgba(0,0,0,0.08)] ${popoverPositionClass}`}
               >
                 <div className="px-2 py-1 text-[11px] font-medium text-neutral-400">
-                  业务仓库
+                  选择目标仓库
                 </div>
                 {availableRepos.length > 0 ? (
-                  <div className="max-h-36 space-y-0.5 overflow-y-auto">
+                  <div className="max-h-56 space-y-0.5 overflow-y-auto">
+                    <button
+                      type="button"
+                      role="menuitemradio"
+                      aria-label="不选择仓库"
+                      aria-checked={!activeRepository}
+                      onClick={() => {
+                        onSelectRepository(null)
+                        setOpenMenu(null)
+                      }}
+                      className="flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-[12.5px] text-neutral-500 transition-colors hover:bg-neutral-100"
+                    >
+                      <span className="flex items-center gap-2">
+                        <XIcon size={14} weight="regular" />
+                        <span>不选择仓库</span>
+                      </span>
+                      {!activeRepository ? (
+                        <CheckIcon
+                          size={14}
+                          weight="bold"
+                          className="shrink-0 text-neutral-900"
+                        />
+                      ) : null}
+                    </button>
                     {availableRepos.map((repo) => {
-                      const selected = attachedIds.has(repo.id)
+                      const selected = activeRepository?.id === repo.id
                       return (
                         <button
                           key={repo.id}
                           type="button"
-                          role="menuitemcheckbox"
+                          role="menuitemradio"
+                          aria-label={repo.label}
                           aria-checked={selected}
-                          onClick={() => onToggleContext(repo)}
+                          onClick={() => {
+                            onSelectRepository(selected ? null : repo)
+                            setOpenMenu(null)
+                          }}
                           className="flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-[12.5px] text-neutral-700 transition-colors hover:bg-neutral-100"
                         >
                           <span className="flex min-w-0 items-center gap-2">
@@ -231,8 +360,15 @@ export function WorkbenchComposer({
                               weight="regular"
                               className="shrink-0 text-neutral-400"
                             />
-                            <span className="truncate font-medium text-neutral-800">
-                              {repo.label}
+                            <span className="min-w-0">
+                              <span className="block truncate font-medium text-neutral-900">
+                                {repo.label}
+                              </span>
+                              {repo.subtitle ? (
+                                <span className="block truncate text-[11px] text-neutral-400">
+                                  {repo.subtitle}
+                                </span>
+                              ) : null}
                             </span>
                           </span>
                           {selected ? (
@@ -259,23 +395,54 @@ export function WorkbenchComposer({
                     添加
                   </p>
                 )}
+              </div>
+            ) : null}
+          </div>
 
-                <div className="my-1.5 border-t border-neutral-100" />
+          {/* Issue Selector */}
+          <div className="relative">
+            <button
+              type="button"
+              aria-label="关联 Issue"
+              aria-haspopup="menu"
+              aria-expanded={openMenu === 'issue'}
+              onClick={() =>
+                setOpenMenu((prev) => (prev === 'issue' ? null : 'issue'))
+              }
+              className={`flex h-8 max-w-[190px] items-center gap-1.5 rounded-lg px-2.5 text-[13px] text-neutral-500 transition-colors hover:bg-neutral-100 hover:text-neutral-900 ${
+                openMenu === 'issue' ? 'bg-neutral-100 text-neutral-900' : ''
+              }`}
+            >
+              <KanbanIcon size={16} weight="regular" className="shrink-0" />
+              <span className="truncate">{issueButtonLabel}</span>
+              <CaretDownIcon
+                size={12}
+                weight="bold"
+                className="shrink-0 opacity-70"
+              />
+            </button>
 
+            {openMenu === 'issue' ? (
+              <div
+                role="menu"
+                aria-label="Issue 列表"
+                className={`absolute left-0 z-30 w-72 rounded-xl border border-neutral-200/90 bg-white p-1.5 shadow-[0_10px_32px_rgba(0,0,0,0.08)] ${popoverPositionClass}`}
+              >
                 <div className="px-2 py-1 text-[11px] font-medium text-neutral-400">
-                  母 Issue
+                  关联母 Issue
                 </div>
                 {availableIssues.length > 0 ? (
-                  <div className="max-h-36 space-y-0.5 overflow-y-auto">
+                  <div className="max-h-56 space-y-0.5 overflow-y-auto">
                     {availableIssues.map((issue) => {
-                      const selected = attachedIds.has(issue.id)
+                      const selected = attachedIssueIds.has(issue.id)
                       return (
                         <button
                           key={issue.id}
                           type="button"
                           role="menuitemcheckbox"
+                          aria-label={issue.label}
                           aria-checked={selected}
-                          onClick={() => onToggleContext(issue)}
+                          onClick={() => onToggleIssue(issue)}
                           className="flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-[12.5px] text-neutral-700 transition-colors hover:bg-neutral-100"
                         >
                           <span className="flex min-w-0 items-center gap-2">

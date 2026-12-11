@@ -118,13 +118,6 @@ export function IssuesPage() {
         ))}
       </div>
       <IssueList issues={issues} />
-      <section className="rounded-2xl border border-amber-200/80 bg-amber-50/70 px-5 py-4">
-        <h2 className="text-[13px] font-medium text-amber-900">当前能力边界</h2>
-        <p className="mt-1 text-[12px] leading-relaxed text-amber-800">
-          本阶段可读取三平台 Issue
-          并登记跨平台目标仓库；PR/MR、CI、评论回写和代码合并会在后续平台适配阶段启用。
-        </p>
-      </section>
       <ImportIssueDialog
         open={open}
         providers={providers}

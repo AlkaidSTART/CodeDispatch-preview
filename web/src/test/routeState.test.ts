@@ -124,6 +124,7 @@ describe('route-scoped stores', () => {
         mode: 'default',
         approvalPolicy: 'ask',
         contexts: [],
+        attachments: [],
       },
     ])
     useLoginStore.getState().switchMode('register')

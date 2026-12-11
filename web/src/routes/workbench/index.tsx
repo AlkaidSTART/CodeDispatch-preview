@@ -3,6 +3,7 @@ import {
   ArrowCounterClockwiseIcon,
   GitBranchIcon,
   KanbanIcon,
+  PaperclipIcon,
   SparkleIcon,
 } from '@phosphor-icons/react'
 import { motion } from 'motion/react'
@@ -15,6 +16,7 @@ import {
   WORKBENCH_MODES,
   WORKBENCH_QUICK_PROMPTS,
   type ApprovalPolicyId,
+  type WorkbenchAttachment,
   type WorkbenchContextItem,
   type WorkbenchMessage,
   type WorkbenchModeId,
@@ -27,6 +29,7 @@ function buildLocalAssistantReply(params: {
   mode: WorkbenchModeId
   approvalPolicy: ApprovalPolicyId
   contexts: WorkbenchContextItem[]
+  attachments: WorkbenchAttachment[]
 }): string {
   const modeLabel =
     WORKBENCH_MODES.find((item) => item.id === params.mode)?.label ?? '默认'
@@ -38,6 +41,10 @@ function buildLocalAssistantReply(params: {
     params.contexts.length > 0
       ? params.contexts.map((item) => item.label).join('、')
       : '未关联仓库或 Issue'
+  const attachmentText =
+    params.attachments.length > 0
+      ? params.attachments.map((item) => item.name).join('、')
+      : '未选择文件'
 
   const lines = [
     `已收到你的指令，当前处于 AI 工作台前端预览模式（实时流式对话将在下一阶段接入模型网关）：`,
@@ -45,6 +52,7 @@ function buildLocalAssistantReply(params: {
     `- 工作模式：${modeLabel}`,
     `- 审批策略：${policyLabel}`,
     `- 关联上下文：${contextText}`,
+    `- 已选择文件：${attachmentText}`,
     `- 任务摘要：「${params.prompt}」`,
   ]
   return lines.join('\n')
@@ -58,6 +66,7 @@ export function WorkbenchPage() {
   const mode = useWorkbenchStore((state) => state.mode)
   const approvalPolicy = useWorkbenchStore((state) => state.approvalPolicy)
   const attachedContexts = useWorkbenchStore((state) => state.attachedContexts)
+  const attachments = useWorkbenchStore((state) => state.attachments)
   const messages = useWorkbenchStore((state) => state.messages)
   const setRemoteData = useWorkbenchStore((state) => state.setRemoteData)
   const setSelectedModel = useWorkbenchStore((state) => state.setSelectedModel)
@@ -65,8 +74,12 @@ export function WorkbenchPage() {
   const setApprovalPolicy = useWorkbenchStore(
     (state) => state.setApprovalPolicy,
   )
-  const toggleContext = useWorkbenchStore((state) => state.toggleContext)
+  const selectRepository = useWorkbenchStore((state) => state.selectRepository)
+  const toggleIssue = useWorkbenchStore((state) => state.toggleIssue)
   const removeContext = useWorkbenchStore((state) => state.removeContext)
+  const addAttachments = useWorkbenchStore((state) => state.addAttachments)
+  const removeAttachment = useWorkbenchStore((state) => state.removeAttachment)
+  const clearAttachments = useWorkbenchStore((state) => state.clearAttachments)
   const appendMessages = useWorkbenchStore((state) => state.appendMessages)
   const resetConversation = useWorkbenchStore(
     (state) => state.resetConversation,
@@ -97,39 +110,45 @@ export function WorkbenchPage() {
 
   function handleSubmit() {
     const trimmed = inputValue.trim()
-    if (!trimmed) return
+    const snapshotAttachments = [...attachments]
+    if (!trimmed && snapshotAttachments.length === 0) return
 
+    const prompt = trimmed || '请分析我选择的文件。'
     const now = new Date().toISOString()
     const snapshotContexts = [...attachedContexts]
     const userMessage: WorkbenchMessage = {
       id: `user-${Date.now()}-${messages.length}`,
       role: 'user',
-      content: trimmed,
+      content: prompt,
       createdAt: now,
       model: selectedModel || undefined,
       mode,
       approvalPolicy,
       contexts: snapshotContexts,
+      attachments: snapshotAttachments,
     }
     const assistantMessage: WorkbenchMessage = {
       id: `assistant-${Date.now()}-${messages.length + 1}`,
       role: 'assistant',
       content: buildLocalAssistantReply({
-        prompt: trimmed,
+        prompt,
         model: selectedModel,
         mode,
         approvalPolicy,
         contexts: snapshotContexts,
+        attachments: snapshotAttachments,
       }),
       createdAt: now,
       model: selectedModel || undefined,
       mode,
       approvalPolicy,
       contexts: snapshotContexts,
+      attachments: snapshotAttachments,
     }
 
     appendMessages([userMessage, assistantMessage])
     setInputValue('')
+    clearAttachments()
   }
 
   function handleSelectPreset(preset: WorkbenchPromptPreset) {
@@ -177,8 +196,12 @@ export function WorkbenchPage() {
             availableRepos={remoteData.repos}
             availableIssues={remoteData.issues}
             attachedContexts={attachedContexts}
-            onToggleContext={toggleContext}
+            attachments={attachments}
+            onSelectRepository={selectRepository}
+            onToggleIssue={toggleIssue}
             onRemoveContext={removeContext}
+            onAddAttachments={addAttachments}
+            onRemoveAttachment={removeAttachment}
             menuPlacement="bottom"
           />
 
@@ -255,6 +278,23 @@ export function WorkbenchPage() {
                   </div>
                 ) : null}
 
+                {isUser && message.attachments.length > 0 ? (
+                  <div
+                    className="mb-1.5 flex flex-wrap justify-end gap-1.5"
+                    aria-label="消息附件"
+                  >
+                    {message.attachments.map((attachment) => (
+                      <span
+                        key={attachment.id}
+                        className="inline-flex max-w-[260px] items-center gap-1 rounded-md border border-neutral-200/80 bg-neutral-50 px-2 py-0.5 text-[11.5px] text-neutral-600"
+                      >
+                        <PaperclipIcon size={12} weight="regular" />
+                        <span className="truncate">{attachment.name}</span>
+                      </span>
+                    ))}
+                  </div>
+                ) : null}
+
                 <div
                   className={
                     isUser
@@ -288,8 +328,12 @@ export function WorkbenchPage() {
             availableRepos={remoteData.repos}
             availableIssues={remoteData.issues}
             attachedContexts={attachedContexts}
-            onToggleContext={toggleContext}
+            attachments={attachments}
+            onSelectRepository={selectRepository}
+            onToggleIssue={toggleIssue}
             onRemoveContext={removeContext}
+            onAddAttachments={addAttachments}
+            onRemoveAttachment={removeAttachment}
             compact
             menuPlacement="top"
           />

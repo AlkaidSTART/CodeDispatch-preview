@@ -28,6 +28,8 @@ func New(cfg *config.Config, logger *slog.Logger, app *service.App) *gin.Engine 
 	// Liveness probe
 	r.GET("/healthz", healthHandler.Healthz)
 
+	gatewayAPI := handler.NewLLMGatewayHandler(app)
+
 	// API v1 routes
 	v1 := r.Group("/api/v1")
 	{
@@ -70,6 +72,26 @@ func New(cfg *config.Config, logger *slog.Logger, app *service.App) *gin.Engine 
 		protected.GET("/llm/config", api.GetLLMGatewayConfig)
 		protected.PUT("/llm/config", api.SaveLLMGatewayConfig)
 		protected.POST("/llm/test", api.TestLLMGateway)
+		protected.GET("/llm/connections", gatewayAPI.ListConnections)
+		protected.POST("/llm/connections", gatewayAPI.SaveConnection)
+		protected.PUT("/llm/connections/:connectionId", gatewayAPI.SaveConnection)
+		protected.DELETE("/llm/connections/:connectionId", gatewayAPI.DeleteConnection)
+		protected.GET("/llm/client-keys", gatewayAPI.ListClientKeys)
+		protected.POST("/llm/client-keys", gatewayAPI.CreateClientKey)
+		protected.DELETE("/llm/client-keys/:keyId", gatewayAPI.RevokeClientKey)
+	}
+
+	gatewayAuth := middleware.LLMGatewayAuth(app)
+	gatewayV1 := r.Group("/v1", gatewayAuth)
+	{
+		gatewayV1.GET("/models", gatewayAPI.Models)
+		gatewayV1.POST("/chat/completions", gatewayAPI.ChatCompletions)
+		gatewayV1.POST("/messages", gatewayAPI.Messages)
+	}
+	gatewayV1Beta := r.Group("/v1beta", gatewayAuth)
+	{
+		gatewayV1Beta.GET("/models", gatewayAPI.GeminiModels)
+		gatewayV1Beta.POST("/models/*modelAction", gatewayAPI.GeminiGenerate)
 	}
 
 	return r
