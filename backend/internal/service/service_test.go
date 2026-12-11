@@ -124,6 +124,15 @@ func (s *memoryStore) ImportIssue(_ context.Context, item model.IssuePlan) (mode
 	s.plans[item.ID] = item
 	return item, true, nil
 }
+func (s *memoryStore) ImportedIssueNumbers(_ context.Context, ownerID, providerName, projectPath string) ([]int, error) {
+	numbers := make([]int, 0)
+	for _, item := range s.plans {
+		if item.OwnerID == ownerID && item.Provider == providerName && item.ProjectPath == projectPath {
+			numbers = append(numbers, item.IssueIID)
+		}
+	}
+	return numbers, nil
+}
 func (s *memoryStore) SaveWorkflowLayout(_ context.Context, _ string, id string, revision int, tasks []model.Subtask) (model.IssuePlan, error) {
 	plan, ok := s.plans[id]
 	if !ok {
@@ -699,5 +708,98 @@ func TestRegisterProviderRepositoriesRejectsInvalidPurposesBeforeProviderAccess(
 	_, err := app.RegisterProviderRepositories(context.Background(), "github", []RepositorySelection{{ProjectPath: "team/portal", Purposes: []string{"unknown"}}})
 	if !errors.Is(err, ErrInvalid) {
 		t.Fatalf("error=%v", err)
+	}
+}
+
+func TestRepositoryIssueAndPullRequestScanningMarksImportedIssues(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/repos/team/tracker/issues":
+			if r.URL.Query().Get("state") != "open" || r.URL.Query().Get("page") != "1" || r.URL.Query().Get("per_page") != "20" {
+				t.Errorf("issue query=%s", r.URL.RawQuery)
+			}
+			_, _ = w.Write([]byte(`[{"number":5,"title":"Already imported","state":"open","html_url":"https://github.test/team/tracker/issues/5","updated_at":"2026-12-11T08:00:00Z","user":{"login":"alice"}},{"number":6,"title":"New issue","state":"open","html_url":"https://github.test/team/tracker/issues/6","updated_at":"2026-12-11T09:00:00Z","user":{"login":"bob"}}]`))
+		case "/repos/team/tracker/pulls":
+			_, _ = w.Write([]byte(`[{"number":12,"title":"Open pull","state":"open","html_url":"https://github.test/team/tracker/pull/12","updated_at":"2026-12-11T10:00:00Z","user":{"login":"carol"}}]`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	app, store := configuredApp(t, "http://gitlab.test")
+	ctx := configuredProvider(t, app, store, "github", server.URL, server.Client())
+	store.repositories = append(store.repositories, model.Repository{ID: "repo-tracker", OwnerID: "user-1", Provider: "github", ProviderProjectID: "101", ProjectPath: "team/tracker", Kind: "issue", Purposes: []string{"issue"}, Name: "tracker"})
+	store.plans["plan-5"] = model.IssuePlan{ID: "plan-5", OwnerID: "user-1", Provider: "github", ProviderProjectID: "101", ProjectPath: "team/tracker", IssueIID: 5}
+
+	issues, err := app.ListRepositoryIssues(ctx, "repo-tracker", 1, 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(issues.Items) != 2 || !issues.Items[0].Imported || issues.Items[1].Imported {
+		t.Fatalf("issue page=%+v", issues)
+	}
+	if issues.Items[1].Author != "bob" || issues.Items[1].UpdatedAt.IsZero() {
+		t.Fatalf("issue metadata=%+v", issues.Items[1])
+	}
+
+	pulls, err := app.ListRepositoryPullRequests(ctx, "repo-tracker", 1, 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pulls.Items) != 1 || pulls.Items[0].Number != 12 || pulls.Items[0].Author != "carol" {
+		t.Fatalf("pull page=%+v", pulls)
+	}
+}
+
+func TestImportRepositoryIssuesIsBatchedAndIdempotent(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/repos/team/tracker/issues/6":
+			_, _ = w.Write([]byte(`{"number":6,"title":"Issue six","body":"Six","state":"open","html_url":"https://github.test/team/tracker/issues/6"}`))
+		case "/repos/team/tracker/issues/7":
+			_, _ = w.Write([]byte(`{"number":7,"title":"Issue seven","body":"Seven","state":"open","html_url":"https://github.test/team/tracker/issues/7"}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	app, store := configuredApp(t, "http://gitlab.test")
+	ctx := configuredProvider(t, app, store, "github", server.URL, server.Client())
+	store.repositories = append(store.repositories, model.Repository{ID: "repo-tracker", OwnerID: "user-1", Provider: "github", ProviderProjectID: "101", ProjectPath: "team/tracker", Kind: "issue", Purposes: []string{"issue"}, Name: "tracker"})
+
+	first, err := app.ImportRepositoryIssues(ctx, "repo-tracker", []int{6, 7, 6})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.Created != 2 || first.Updated != 0 || len(first.Items) != 2 {
+		t.Fatalf("first import=%+v", first)
+	}
+	second, err := app.ImportRepositoryIssues(ctx, "repo-tracker", []int{6, 7})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second.Created != 0 || second.Updated != 2 || len(second.Items) != 2 {
+		t.Fatalf("second import=%+v", second)
+	}
+	if len(store.plans) != 2 {
+		t.Fatalf("plans=%d", len(store.plans))
+	}
+}
+
+func TestRepositoryIssueOperationsRequireIssuePurposeAndValidPagination(t *testing.T) {
+	app, store := configuredApp(t, "http://gitlab.test")
+	ctx := auth.WithUserID(context.Background(), "user-1")
+	store.repositories = append(store.repositories, model.Repository{ID: "repo-business", OwnerID: "user-1", Provider: "github", ProviderProjectID: "101", ProjectPath: "team/app", Kind: "business", Purposes: []string{"business"}, Name: "app"})
+
+	if _, err := app.ListRepositoryIssues(ctx, "repo-business", 1, 20); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("business repository issue error=%v", err)
+	}
+	if _, err := app.ListRepositoryIssues(ctx, "repo-business", 0, 20); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("invalid page error=%v", err)
+	}
+	if _, err := app.ImportRepositoryIssues(ctx, "repo-business", []int{}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("empty import error=%v", err)
 	}
 }

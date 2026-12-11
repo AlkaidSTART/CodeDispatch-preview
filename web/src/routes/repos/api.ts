@@ -4,6 +4,9 @@ import type {
   CandidateRow,
   Provider,
   Repository,
+  RepositoryIssueImportResult,
+  RepositoryIssuePage,
+  RepositoryPullRequestPage,
 } from './types'
 
 const API_BASE = ''
@@ -79,4 +82,58 @@ export async function deleteRepository(repositoryId: string): Promise<void> {
   )
   const payload = (await response.json()) as Envelope<{ deleted: boolean }>
   if (!response.ok) throw new Error(payload.message ?? '删除仓库登记失败')
+}
+
+async function repositoryRequest<T>(
+  path: string,
+  init?: RequestInit,
+): Promise<T> {
+  const response = await fetch(`${API_BASE}/api/v1${path}`, {
+    ...init,
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json', ...init?.headers },
+  })
+  const payload = (await response.json()) as Envelope<T>
+  if (!response.ok) throw new Error(payload.message ?? '请求仓库数据失败')
+  if (!payload.data) throw new Error('请求仓库数据失败')
+  return payload.data
+}
+
+export function fetchRepository(repositoryId: string): Promise<Repository> {
+  return repositoryRequest<Repository>(
+    `/repos/${encodeURIComponent(repositoryId)}`,
+  )
+}
+
+export function fetchRepositoryIssues(
+  repositoryId: string,
+  page = 1,
+  perPage = 20,
+): Promise<RepositoryIssuePage> {
+  return repositoryRequest<RepositoryIssuePage>(
+    `/repos/${encodeURIComponent(repositoryId)}/issues?page=${page}&per_page=${perPage}`,
+  )
+}
+
+export function fetchRepositoryPullRequests(
+  repositoryId: string,
+  page = 1,
+  perPage = 20,
+): Promise<RepositoryPullRequestPage> {
+  return repositoryRequest<RepositoryPullRequestPage>(
+    `/repos/${encodeURIComponent(repositoryId)}/pulls?page=${page}&per_page=${perPage}`,
+  )
+}
+
+export function importRepositoryIssues(
+  repositoryId: string,
+  issueIids: number[],
+): Promise<RepositoryIssueImportResult> {
+  return repositoryRequest<RepositoryIssueImportResult>(
+    `/repos/${encodeURIComponent(repositoryId)}/issues/import`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ issue_iids: issueIids }),
+    },
+  )
 }

@@ -18,3 +18,22 @@ export function providerName(provider: string) {
 export function purposeLabel(purpose: Purpose) {
   return purpose === 'issue' ? 'Issue 来源' : 'Agent 目标'
 }
+
+export function stateLabel(state: string) {
+  if (state === 'open' || state === 'opened') return '开放'
+  if (state === 'closed') return '已关闭'
+  if (state === 'merged') return '已合并'
+  return state || '未知'
+}
+
+export function formatUpdatedAt(value: string) {
+  if (!value) return '未知时间'
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return value
+  return new Intl.DateTimeFormat('zh-CN', {
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(date)
+}

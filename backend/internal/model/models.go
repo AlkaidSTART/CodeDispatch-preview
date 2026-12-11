@@ -44,6 +44,45 @@ type RepositoryBatchResult struct {
 	Updated int          `json:"updated"`
 }
 
+type RepositoryIssueCandidate struct {
+	Number    int       `json:"number"`
+	Title     string    `json:"title"`
+	State     string    `json:"state"`
+	Author    string    `json:"author"`
+	WebURL    string    `json:"web_url"`
+	UpdatedAt time.Time `json:"updated_at"`
+	Imported  bool      `json:"imported"`
+}
+
+type RepositoryIssuePage struct {
+	Items   []RepositoryIssueCandidate `json:"items"`
+	Page    int                        `json:"page"`
+	PerPage int                        `json:"per_page"`
+	HasMore bool                       `json:"has_more"`
+}
+
+type RepositoryPullRequest struct {
+	Number    int       `json:"number"`
+	Title     string    `json:"title"`
+	State     string    `json:"state"`
+	Author    string    `json:"author"`
+	WebURL    string    `json:"web_url"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+type RepositoryPullRequestPage struct {
+	Items   []RepositoryPullRequest `json:"items"`
+	Page    int                     `json:"page"`
+	PerPage int                     `json:"per_page"`
+	HasMore bool                    `json:"has_more"`
+}
+
+type IssueBatchResult struct {
+	Items   []IssuePlan `json:"items"`
+	Created int         `json:"created"`
+	Updated int         `json:"updated"`
+}
+
 type IssuePlan struct {
 	ID                string    `json:"id"`
 	OwnerID           string    `json:"-"`

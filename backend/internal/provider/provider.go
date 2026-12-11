@@ -26,8 +26,14 @@ type Token struct {
 }
 type Project struct{ ID, Path, Name, WebURL, CloneURL, DefaultBranch, Description string }
 type Issue struct {
-	Number                     int
-	Title, Body, State, WebURL string
+	Number                             int
+	Title, Body, State, WebURL, Author string
+	UpdatedAt                          time.Time
+}
+type PullRequest struct {
+	Number                       int
+	Title, State, WebURL, Author string
+	UpdatedAt                    time.Time
 }
 
 type Client interface {
@@ -40,6 +46,8 @@ type Client interface {
 	ListProjects(context.Context, Token) ([]Project, error)
 	GetProject(context.Context, Token, string) (Project, error)
 	GetIssue(context.Context, Token, string, int) (Issue, error)
+	ListIssues(context.Context, Token, string, int, int) ([]Issue, bool, error)
+	ListPullRequests(context.Context, Token, string, int, int) ([]PullRequest, bool, error)
 }
 
 type projectPayload struct {
@@ -53,6 +61,41 @@ type projectPayload struct {
 	CloneHTTPS    string          `json:"clone_url"`
 	DefaultBranch string          `json:"default_branch"`
 	Description   string          `json:"description"`
+}
+
+type issuePayload struct {
+	Number      int       `json:"number"`
+	IID         int       `json:"iid"`
+	Title       string    `json:"title"`
+	Body        string    `json:"body"`
+	Description string    `json:"description"`
+	State       string    `json:"state"`
+	WebURL      string    `json:"web_url"`
+	HTMLURL     string    `json:"html_url"`
+	UpdatedAt   time.Time `json:"updated_at"`
+	User        struct {
+		Login string `json:"login"`
+	} `json:"user"`
+	Author struct {
+		Username string `json:"username"`
+	} `json:"author"`
+	PullRequest json.RawMessage `json:"pull_request"`
+}
+
+type pullRequestPayload struct {
+	Number    int       `json:"number"`
+	IID       int       `json:"iid"`
+	Title     string    `json:"title"`
+	State     string    `json:"state"`
+	WebURL    string    `json:"web_url"`
+	HTMLURL   string    `json:"html_url"`
+	UpdatedAt time.Time `json:"updated_at"`
+	User      struct {
+		Login string `json:"login"`
+	} `json:"user"`
+	Author struct {
+		Username string `json:"username"`
+	} `json:"author"`
 }
 
 type client struct {
@@ -296,16 +339,7 @@ func (c *client) GetIssue(ctx context.Context, token Token, path string, number 
 	if !validProjectPath(path) || number < 1 {
 		return Issue{}, ErrInvalid
 	}
-	var raw struct {
-		Number      int    `json:"number"`
-		IID         int    `json:"iid"`
-		Title       string `json:"title"`
-		Body        string `json:"body"`
-		Description string `json:"description"`
-		State       string `json:"state"`
-		WebURL      string `json:"web_url"`
-		HTMLURL     string `json:"html_url"`
-	}
+	var raw issuePayload
 	endpoint := fmt.Sprintf("/repos/%s/issues/%d", escapePath(path), number)
 	if c.name == "gitlab" {
 		endpoint = fmt.Sprintf("/api/v4/projects/%s/issues/%d", url.PathEscape(path), number)
@@ -315,6 +349,66 @@ func (c *client) GetIssue(ctx context.Context, token Token, path string, number 
 	if err := c.get(ctx, token, endpoint, &raw); err != nil {
 		return Issue{}, err
 	}
+	return normalizeIssue(raw), nil
+}
+
+func (c *client) ListIssues(ctx context.Context, token Token, path string, page, perPage int) ([]Issue, bool, error) {
+	if !validProjectPath(path) || !validPage(page, perPage) {
+		return nil, false, ErrInvalid
+	}
+	var endpoint string
+	switch c.name {
+	case "gitlab":
+		endpoint = fmt.Sprintf("/api/v4/projects/%s/issues?state=opened&order_by=updated_at&sort=desc&per_page=%d&page=%d", url.PathEscape(path), perPage, page)
+	case "github":
+		endpoint = fmt.Sprintf("/repos/%s/issues?state=open&sort=updated&direction=desc&per_page=%d&page=%d", escapePath(path), perPage, page)
+	case "gitee":
+		endpoint = fmt.Sprintf("/repos/%s/issues?state=open&sort=updated&direction=desc&per_page=%d&page=%d", escapePath(path), perPage, page)
+	default:
+		return nil, false, ErrInvalid
+	}
+	var raw []issuePayload
+	if err := c.get(ctx, token, endpoint, &raw); err != nil {
+		return nil, false, err
+	}
+	items := make([]Issue, 0, len(raw))
+	for _, item := range raw {
+		// GitHub's Issues API also returns Pull Requests; only Issue records belong here.
+		if c.name == "github" && len(item.PullRequest) > 0 && string(item.PullRequest) != "null" {
+			continue
+		}
+		items = append(items, normalizeIssue(item))
+	}
+	return items, len(raw) == perPage, nil
+}
+
+func (c *client) ListPullRequests(ctx context.Context, token Token, path string, page, perPage int) ([]PullRequest, bool, error) {
+	if !validProjectPath(path) || !validPage(page, perPage) {
+		return nil, false, ErrInvalid
+	}
+	var endpoint string
+	switch c.name {
+	case "gitlab":
+		endpoint = fmt.Sprintf("/api/v4/projects/%s/merge_requests?state=opened&order_by=updated_at&sort=desc&per_page=%d&page=%d", url.PathEscape(path), perPage, page)
+	case "github":
+		endpoint = fmt.Sprintf("/repos/%s/pulls?state=open&sort=updated&direction=desc&per_page=%d&page=%d", escapePath(path), perPage, page)
+	case "gitee":
+		endpoint = fmt.Sprintf("/repos/%s/pulls?state=open&sort=updated&direction=desc&per_page=%d&page=%d", escapePath(path), perPage, page)
+	default:
+		return nil, false, ErrInvalid
+	}
+	var raw []pullRequestPayload
+	if err := c.get(ctx, token, endpoint, &raw); err != nil {
+		return nil, false, err
+	}
+	items := make([]PullRequest, 0, len(raw))
+	for _, item := range raw {
+		items = append(items, normalizePullRequest(item))
+	}
+	return items, len(raw) == perPage, nil
+}
+
+func normalizeIssue(raw issuePayload) Issue {
 	if raw.Number == 0 {
 		raw.Number = raw.IID
 	}
@@ -324,7 +418,29 @@ func (c *client) GetIssue(ctx context.Context, token Token, path string, number 
 	if raw.WebURL == "" {
 		raw.WebURL = raw.HTMLURL
 	}
-	return Issue{Number: raw.Number, Title: raw.Title, Body: raw.Body, State: raw.State, WebURL: raw.WebURL}, nil
+	author := raw.Author.Username
+	if author == "" {
+		author = raw.User.Login
+	}
+	return Issue{Number: raw.Number, Title: raw.Title, Body: raw.Body, State: raw.State, WebURL: raw.WebURL, Author: author, UpdatedAt: raw.UpdatedAt}
+}
+
+func normalizePullRequest(raw pullRequestPayload) PullRequest {
+	if raw.Number == 0 {
+		raw.Number = raw.IID
+	}
+	if raw.WebURL == "" {
+		raw.WebURL = raw.HTMLURL
+	}
+	author := raw.Author.Username
+	if author == "" {
+		author = raw.User.Login
+	}
+	return PullRequest{Number: raw.Number, Title: raw.Title, State: raw.State, WebURL: raw.WebURL, Author: author, UpdatedAt: raw.UpdatedAt}
+}
+
+func validPage(page, perPage int) bool {
+	return page > 0 && perPage > 0 && perPage <= 100
 }
 
 func escapePath(path string) string {

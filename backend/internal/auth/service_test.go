@@ -167,6 +167,12 @@ func (p fixedProvider) GetProject(context.Context, provider.Token, string) (prov
 func (p fixedProvider) GetIssue(context.Context, provider.Token, string, int) (provider.Issue, error) {
 	return provider.Issue{}, provider.ErrUnavailable
 }
+func (p fixedProvider) ListIssues(context.Context, provider.Token, string, int, int) ([]provider.Issue, bool, error) {
+	return nil, false, provider.ErrUnavailable
+}
+func (p fixedProvider) ListPullRequests(context.Context, provider.Token, string, int, int) ([]provider.PullRequest, bool, error) {
+	return nil, false, provider.ErrUnavailable
+}
 
 func TestRegisterAndLoginUseBcryptSessions(t *testing.T) {
 	store := newMemoryStore()

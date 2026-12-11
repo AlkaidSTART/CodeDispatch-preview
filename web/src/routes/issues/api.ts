@@ -1,4 +1,5 @@
 import type { WorkflowTask } from './workflowLayout'
+import { fetchRepositoryIssues, importRepositoryIssues } from '../repos/api'
 import type {
   ImportIssueInput,
   Issue,
@@ -7,6 +8,9 @@ import type {
   Provider,
   Repository,
 } from './types'
+
+export const scanRepositoryIssues = fetchRepositoryIssues
+export const registerRepositoryIssues = importRepositoryIssues
 
 const API_BASE = ''
 type Envelope<T> = { data?: T; message?: string }

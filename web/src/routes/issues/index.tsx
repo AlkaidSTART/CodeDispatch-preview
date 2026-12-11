@@ -2,10 +2,11 @@ import { useEffect, useState } from 'react'
 import { PlusIcon } from '@phosphor-icons/react'
 import { PageContainer } from '../../components/layout/PageContainer'
 import { Button, Notice } from '../../components/ui'
-import { fetchIssuesPageData, importIssue } from './api'
+import type { RepositoryIssueImportResult } from '../repos/types'
+import { fetchIssuesPageData } from './api'
 import { ImportIssueDialog } from './components/ImportIssueDialog'
 import { IssueList } from './components/IssueList'
-import type { ImportIssueInput, Issue, Provider, Repository } from './types'
+import type { Issue, Provider, Repository } from './types'
 
 const STATUS_TABS = [
   '全部',
@@ -21,8 +22,8 @@ export function IssuesPage() {
   const [repos, setRepos] = useState<Repository[]>([])
   const [providers, setProviders] = useState<Provider[]>([])
   const [open, setOpen] = useState(false)
-  const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
 
   async function load() {
     const data = await fetchIssuesPageData()
@@ -52,17 +53,16 @@ export function IssuesPage() {
     }
   }, [])
 
-  async function handleImport(input: ImportIssueInput) {
-    setBusy(true)
+  async function handleImported(result: RepositoryIssueImportResult) {
+    setOpen(false)
     setError('')
+    setNotice(
+      `Issue 登记完成：新增 ${result.created} 个，更新 ${result.updated} 个`,
+    )
     try {
-      await importIssue(input)
-      setOpen(false)
       await load()
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : '导入 Issue 失败')
-    } finally {
-      setBusy(false)
+    } catch {
+      setError('Issue 已登记，但刷新任务列表失败，请稍后重新加载')
     }
   }
 
@@ -70,7 +70,7 @@ export function IssuesPage() {
     <PageContainer
       title="任务编排"
       badge="GitLab · GitHub · Gitee"
-      description="从 GitLab、GitHub 或 Gitee 导入 Issue，整理拆分草案并独立选择跨平台目标仓库。保存草案不会派发 Agent。"
+      description="从 GitLab、GitHub 或 Gitee 扫描并登记 Issue，整理拆分草案并独立选择跨平台目标仓库。保存草案不会派发 Agent。"
       actions={
         <Button
           size="lg"
@@ -82,6 +82,7 @@ export function IssuesPage() {
       }
     >
       {error ? <Notice tone="error">{error}</Notice> : null}
+      {notice && !error ? <Notice tone="success">{notice}</Notice> : null}
       <div className="flex flex-wrap items-center gap-1.5">
         {STATUS_TABS.map((label, index) => (
           <span
@@ -104,9 +105,8 @@ export function IssuesPage() {
         open={open}
         providers={providers}
         repositories={repos}
-        busy={busy}
         onClose={() => setOpen(false)}
-        onSubmit={handleImport}
+        onImported={handleImported}
       />
     </PageContainer>
   )

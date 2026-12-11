@@ -9,6 +9,7 @@ import (
 	"codedispatch-preview/internal/auth"
 	"codedispatch-preview/internal/config"
 	"codedispatch-preview/internal/middleware"
+	"codedispatch-preview/internal/provider"
 	"codedispatch-preview/internal/repository"
 	"codedispatch-preview/internal/service"
 	"codedispatch-preview/pkg/response"
@@ -245,6 +246,89 @@ func (h *ProviderAPI) ListRepositoryCandidates(c *gin.Context) {
 		return
 	}
 	response.OK(c, gin.H{"items": items})
+}
+
+func (h *ProviderAPI) ListRepositoryIssues(c *gin.Context) {
+	page, err := queryInt(c, "page", 1)
+	if err != nil {
+		response.BadRequest(c, "page 必须为正整数")
+		return
+	}
+	perPage, err := queryInt(c, "per_page", 20)
+	if err != nil {
+		response.BadRequest(c, "per_page 必须为 1 到 100 的整数")
+		return
+	}
+	item, err := h.app.ListRepositoryIssues(c.Request.Context(), c.Param("repoId"), page, perPage)
+	if respondProviderOperationError(c, err, "读取仓库 Issue 失败", "仓库不存在或未登记为 Issue 来源") {
+		return
+	}
+	response.OK(c, item)
+}
+
+func (h *ProviderAPI) ListRepositoryPullRequests(c *gin.Context) {
+	page, err := queryInt(c, "page", 1)
+	if err != nil {
+		response.BadRequest(c, "page 必须为正整数")
+		return
+	}
+	perPage, err := queryInt(c, "per_page", 20)
+	if err != nil {
+		response.BadRequest(c, "per_page 必须为 1 到 100 的整数")
+		return
+	}
+	item, err := h.app.ListRepositoryPullRequests(c.Request.Context(), c.Param("repoId"), page, perPage)
+	if respondProviderOperationError(c, err, "读取仓库 PR/MR 失败", "仓库不存在") {
+		return
+	}
+	response.OK(c, item)
+}
+
+func (h *ProviderAPI) ImportRepositoryIssues(c *gin.Context) {
+	var req struct {
+		IssueIIDs []int `json:"issue_iids" binding:"required,min=1"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.BadRequest(c, "issue_iids 必须为非空数组")
+		return
+	}
+	item, err := h.app.ImportRepositoryIssues(c.Request.Context(), c.Param("repoId"), req.IssueIIDs)
+	if respondProviderOperationError(c, err, "登记仓库 Issue 失败", "仓库不存在、未登记为 Issue 来源或 Issue 不存在") {
+		return
+	}
+	response.OK(c, item)
+}
+
+func respondProviderOperationError(c *gin.Context, err error, fallback, notFoundMessage string) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, repository.ErrLegacyOwnership) {
+		response.Error(c, http.StatusServiceUnavailable, http.StatusServiceUnavailable, "请先完成旧 GitLab 数据归属迁移")
+		return true
+	}
+	if errors.Is(err, service.ErrInvalid) {
+		response.BadRequest(c, "请求参数无效")
+		return true
+	}
+	if errors.Is(err, service.ErrNotFound) {
+		response.Error(c, http.StatusNotFound, http.StatusNotFound, notFoundMessage)
+		return true
+	}
+	if errors.Is(err, auth.ErrReauthorizationRequired) {
+		response.Error(c, http.StatusUnauthorized, http.StatusUnauthorized, "平台授权已过期或失效，请到设置页重新连接平台账号")
+		return true
+	}
+	if errors.Is(err, auth.ErrNotConfigured) {
+		response.Error(c, http.StatusBadGateway, http.StatusBadGateway, "请先连接该平台账号")
+		return true
+	}
+	if errors.Is(err, provider.ErrUnavailable) {
+		response.Error(c, http.StatusBadGateway, http.StatusBadGateway, "平台 API 暂不可用")
+		return true
+	}
+	response.InternalError(c, fallback)
+	return true
 }
 
 func (h *ProviderAPI) RegisterRepositoriesBatch(c *gin.Context) {

@@ -144,6 +144,27 @@ func (h *APIHandler) ListRepositories(c *gin.Context) {
 	}
 	response.OK(c, gin.H{"items": items})
 }
+
+func (h *APIHandler) GetRepository(c *gin.Context) {
+	item, err := h.app.GetRepository(c.Request.Context(), c.Param("repoId"))
+	if errors.Is(err, service.ErrInvalid) {
+		response.BadRequest(c, "repoId 无效")
+		return
+	}
+	if errors.Is(err, service.ErrNotFound) {
+		response.Error(c, http.StatusNotFound, http.StatusNotFound, "仓库不存在")
+		return
+	}
+	if err != nil {
+		if legacyOwnershipError(c, err) {
+			return
+		}
+		response.InternalError(c, "读取仓库详情失败")
+		return
+	}
+	response.OK(c, item)
+}
+
 func (h *APIHandler) Runs(c *gin.Context) {
 	data, err := h.app.RunsSummary(c.Request.Context())
 	if err != nil {

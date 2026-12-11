@@ -1,4 +1,4 @@
-import { screen, within } from '@testing-library/react'
+import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, test, vi } from 'vitest'
 import { renderAtPath } from '../../test/renderApp'
@@ -14,19 +14,52 @@ afterEach(() => {
   window.history.replaceState({}, '', '/')
 })
 
-test('imports a GitHub Issue from a repository with the issue purpose', async () => {
+test('scans and registers selected GitHub Issues from an issue repository', async () => {
   const user = userEvent.setup()
   let imported: unknown
   const fetchMock = vi
     .spyOn(globalThis, 'fetch')
     .mockImplementation(async (input, init) => {
       const url = String(input)
-      if (url.endsWith('/issues/import') && init?.method === 'POST') {
+      if (
+        url.endsWith('/repos/repo-1/issues/import') &&
+        init?.method === 'POST'
+      ) {
         imported = JSON.parse(String(init.body)) as unknown
-        return Response.json(
-          { code: 0, data: { id: 'issue-1' } },
-          { status: 201 },
-        )
+        return Response.json({
+          code: 0,
+          data: { items: [], created: 1, updated: 0 },
+        })
+      }
+      if (url.includes('/repos/repo-1/issues?page=1&per_page=20')) {
+        return Response.json({
+          code: 0,
+          data: {
+            items: [
+              {
+                number: 42,
+                title: 'Fix repository scan',
+                state: 'open',
+                author: 'octocat',
+                web_url: 'https://github.test/team/issues/issues/42',
+                updated_at: '2026-12-11T08:00:00Z',
+                imported: false,
+              },
+              {
+                number: 43,
+                title: 'Already registered',
+                state: 'open',
+                author: 'hubot',
+                web_url: 'https://github.test/team/issues/issues/43',
+                updated_at: '2026-12-10T08:00:00Z',
+                imported: true,
+              },
+            ],
+            page: 1,
+            per_page: 20,
+            has_more: false,
+          },
+        })
       }
       if (url.endsWith('/issues')) {
         return Response.json({ code: 0, data: { items: [] } })
@@ -58,19 +91,26 @@ test('imports a GitHub Issue from a repository with the issue purpose', async ()
   await screen.findByRole('heading', { name: '任务编排' })
   await user.click(screen.getByRole('button', { name: '导入 Issue' }))
   await user.selectOptions(screen.getByLabelText('来源平台'), 'github')
-  await user.selectOptions(screen.getByLabelText('Issue 仓库'), 'team/issues')
-  await user.type(screen.getByLabelText('Issue 编号'), '42')
-  await user.click(
-    within(screen.getByRole('dialog')).getByRole('button', {
-      name: '导入 Issue',
-    }),
+  await user.selectOptions(screen.getByLabelText('Issue 仓库'), 'repo-1')
+  await user.click(screen.getByRole('button', { name: '扫描 Issue' }))
+
+  await screen.findByText('Fix repository scan')
+  expect(
+    screen.getByRole('checkbox', { name: '选择 Issue #43' }),
+  ).toBeDisabled()
+  await user.click(screen.getByRole('checkbox', { name: '选择 Issue #42' }))
+  await user.click(screen.getByRole('button', { name: '登记选中 (1)' }))
+
+  await waitFor(() =>
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument(),
   )
 
   expect(imported).toEqual({
-    provider: 'github',
-    project_path: 'team/issues',
-    iid: 42,
+    issue_iids: [42],
   })
+  expect(
+    screen.getByText('Issue 登记完成：新增 1 个，更新 0 个'),
+  ).toBeInTheDocument()
   expect(fetchMock).toHaveBeenCalled()
 })
 

@@ -64,6 +64,16 @@ Optional `provider=gitlab|github|gitee` filters Issue sources before pagination.
 
 The provider must be connected to the signed-in local user, and the source project must first be registered with `issue` in its `purposes`. The service fetches the Issue from the selected provider and creates a user-owned `DRAFT` plan. Repeating an import is idempotent.
 
+The repositories UI scans Issues first and then imports selected numbers in one request:
+
+`POST /api/v1/repos/{repoId}/issues/import`
+
+```json
+{"issue_iids":[101,102]}
+```
+
+The repository must belong to the signed-in user and include the `issue` purpose. Up to 100 unique positive Issue numbers are accepted. The backend fetches each selected Issue from its provider, creates or reuses the corresponding `DRAFT` plans, and returns `items`, `created`, and `updated`. Repeating the request is idempotent.
+
 `PUT /api/v1/issues/{issueId}/plan` saves the draft subtask layout for an editable (`DRAFT` or `PENDING_APPROVAL`) plan. It never dispatches an Agent or Runner job.
 
 ```json
@@ -81,6 +91,18 @@ Omit `id` for a new subtask. The array replaces the whole layout. Waves must be 
 ## Repositories
 
 `GET /api/v1/repos` returns `{ "items": [...] }` for the signed-in user. Repositories expose canonical multi-purpose `purposes` with allowed values `issue` and `business`; at least one is always present. The legacy `kind` field remains for compatibility and is `business` when that purpose is present, otherwise `issue`.
+
+`GET /api/v1/repos/{repoId}` returns one owned repository for the repository detail page.
+
+`GET /api/v1/repos/{repoId}/issues?page=1&per_page=20`
+
+Reads open Issues live from the repository provider, newest update first. `per_page` defaults to 20 and is limited to 1–100. The repository must include the `issue` purpose. Every item includes `number`, `title`, `state`, `author`, `web_url`, `updated_at`, and `imported`; the page includes `page`, `per_page`, and `has_more`.
+
+`GET /api/v1/repos/{repoId}/pulls?page=1&per_page=20`
+
+Reads open PR/MR records live from the repository provider. GitLab Merge Requests, GitHub Pull Requests, and Gitee Pull Requests are normalized to the same `number`, `title`, `state`, `author`, `web_url`, `updated_at` shape. PR/MR data is read-only and is not cached in PostgreSQL.
+
+Repository-scoped provider reads use the same GitHub token refresh/retry behavior described below. Closed Issues and PR/MRs, CI, comments, reviews, and mergeability are not returned by this MVP.
 
 `GET /api/v1/repos/candidates?provider=gitlab`
 
@@ -142,4 +164,4 @@ The backend rescans the provider, verifies every selected path is accessible, an
 
 Invalid inputs return HTTP 400, inaccessible or missing resources return 404, duplicate repository registration returns 409, unauthenticated requests return 401, and unavailable provider/database services return 502 or 500 respectively. Errors use the common envelope with a non-zero `code` and a localized `message`.
 
-PR/MR creation, CI/Webhook synchronization, comments, and merge operations are not implemented by this API version.
+PR/MR creation, CI/Webhook synchronization, comments, reviews, and merge operations are not implemented by this API version. Repository detail only reads open Issue and PR/MR metadata.

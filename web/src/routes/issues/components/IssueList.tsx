@@ -75,8 +75,8 @@ export function IssueList({ issues }: IssueListProps) {
               尚未导入 Issue
             </p>
             <p className="mt-1 text-[13px] text-neutral-500">
-              先在「业务仓库」扫描并登记 Issue 来源仓库，再输入平台、项目路径与
-              Issue 编号导入。
+              先在「业务仓库」扫描并登记 Issue 来源仓库，再扫描仓库中的 Open
+              Issue 并勾选登记。
             </p>
           </div>
           <Link

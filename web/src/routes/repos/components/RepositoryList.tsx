@@ -3,6 +3,7 @@ import {
   GitBranchIcon,
   TrashIcon,
 } from '@phosphor-icons/react'
+import { Link } from '@tanstack/react-router'
 import { providerName, purposeLabel, repositoryPurposes } from '../model'
 import type { Repository } from '../types'
 
@@ -76,6 +77,13 @@ export function RepositoryList({
                   </div>
                 </div>
                 <div className="flex shrink-0 items-center gap-2 self-start sm:self-center">
+                  <Link
+                    to="/repos/$repoId"
+                    params={{ repoId: repo.id }}
+                    className="whitespace-nowrap text-[12px] font-medium text-neutral-700 hover:text-neutral-950"
+                  >
+                    查看详情
+                  </Link>
                   <a
                     href={repo.web_url}
                     target="_blank"

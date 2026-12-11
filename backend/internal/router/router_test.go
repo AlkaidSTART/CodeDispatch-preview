@@ -67,6 +67,9 @@ func (s *testStore) GetIssuePlan(context.Context, string, string) (model.IssuePl
 func (s *testStore) ImportIssue(context.Context, model.IssuePlan) (model.IssuePlan, bool, error) {
 	return model.IssuePlan{}, false, nil
 }
+func (s *testStore) ImportedIssueNumbers(context.Context, string, string, string) ([]int, error) {
+	return []int{}, nil
+}
 func (s *testStore) SaveWorkflowLayout(context.Context, string, string, int, []model.Subtask) (model.IssuePlan, error) {
 	return model.IssuePlan{}, service.ErrNotFound
 }
@@ -195,6 +198,10 @@ func TestIssueAndRepositoryInputErrors(t *testing.T) {
 		{http.MethodPut, "/api/v1/issues/101/plan", `{"expected_revision":0,"subtasks":[{"title":"Task","execution_wave":0,"sort_order":0}]}`, http.StatusBadRequest},
 		{http.MethodPost, "/api/v1/issues/import", `{"project_path":"group/issues","iid":0}`, http.StatusBadRequest},
 		{http.MethodPost, "/api/v1/repos", `{"kind":"unknown","project_path":"group/repo"}`, http.StatusBadRequest},
+		{http.MethodGet, "/api/v1/repos/missing", "", http.StatusNotFound},
+		{http.MethodGet, "/api/v1/repos/missing/issues?page=0", "", http.StatusBadRequest},
+		{http.MethodGet, "/api/v1/repos/missing/pulls?per_page=101", "", http.StatusBadRequest},
+		{http.MethodPost, "/api/v1/repos/missing/issues/import", `{"issue_iids":[]}`, http.StatusBadRequest},
 		{http.MethodGet, "/api/v1/repos/candidates?provider=unknown", "", http.StatusBadRequest},
 		{http.MethodPost, "/api/v1/repos/batch", `{"provider":"gitlab","repositories":[]}`, http.StatusBadRequest},
 		{http.MethodPost, "/api/v1/repos/batch", `{"provider":"gitlab","repositories":[{"project_path":"group/repo","purposes":["unknown"]}]}`, http.StatusBadRequest},

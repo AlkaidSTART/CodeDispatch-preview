@@ -258,3 +258,78 @@ func TestGitLabAndGiteeListProjectsUseProviderEndpoints(t *testing.T) {
 		})
 	}
 }
+
+func TestProviderListsOpenIssuesAndPullRequests(t *testing.T) {
+	for _, test := range []struct {
+		name, issuePath, pullPath, state, issueBody, pullBody string
+	}{
+		{
+			name:      "github",
+			issuePath: "/repos/team/repo/issues",
+			pullPath:  "/repos/team/repo/pulls",
+			state:     "open",
+			issueBody: `[{"number":17,"title":"Issue 17","state":"open","html_url":"https://github.test/team/repo/issues/17","updated_at":"2026-12-11T08:00:00Z","user":{"login":"alice"}},{"number":18,"title":"Pull 18","state":"open","html_url":"https://github.test/team/repo/pull/18","updated_at":"2026-12-11T09:00:00Z","pull_request":{}}]`,
+			pullBody:  `[{"number":18,"title":"Pull 18","state":"open","html_url":"https://github.test/team/repo/pull/18","updated_at":"2026-12-11T09:00:00Z","user":{"login":"bob"}}]`,
+		},
+		{
+			name:      "gitlab",
+			issuePath: "/api/v4/projects/team%2Frepo/issues",
+			pullPath:  "/api/v4/projects/team%2Frepo/merge_requests",
+			state:     "opened",
+			issueBody: `[{"iid":7,"title":"Issue 7","state":"opened","web_url":"https://gitlab.test/team/repo/-/issues/7","updated_at":"2026-12-11T08:00:00Z","author":{"username":"carol"}}]`,
+			pullBody:  `[{"iid":8,"title":"Merge 8","state":"opened","web_url":"https://gitlab.test/team/repo/-/merge_requests/8","updated_at":"2026-12-11T09:00:00Z","author":{"username":"dave"}}]`,
+		},
+		{
+			name:      "gitee",
+			issuePath: "/repos/team/repo/issues",
+			pullPath:  "/repos/team/repo/pulls",
+			state:     "open",
+			issueBody: `[{"number":9,"title":"Issue 9","state":"open","html_url":"https://gitee.test/team/repo/issues/9","updated_at":"2026-12-11T08:00:00Z","user":{"login":"erin"}}]`,
+			pullBody:  `[{"number":10,"title":"Pull 10","state":"open","html_url":"https://gitee.test/team/repo/pulls/10","updated_at":"2026-12-11T09:00:00Z","user":{"login":"frank"}}]`,
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				path := r.URL.EscapedPath()
+				if path != test.issuePath && path != test.pullPath {
+					http.NotFound(w, r)
+					return
+				}
+				if r.URL.Query().Get("state") != test.state {
+					t.Errorf("state=%q", r.URL.Query().Get("state"))
+				}
+				if r.URL.Query().Get("per_page") != "20" || r.URL.Query().Get("page") != "2" {
+					t.Errorf("pagination query=%s", r.URL.RawQuery)
+				}
+				if path == test.issuePath {
+					_, _ = w.Write([]byte(test.issueBody))
+					return
+				}
+				_, _ = w.Write([]byte(test.pullBody))
+			}))
+			defer server.Close()
+
+			client := NewTestClient(test.name, server.URL, "https://oauth.test", "id", "secret", server.Client())
+			issues, hasMoreIssues, err := client.ListIssues(context.Background(), Token{AccessToken: "token"}, "team/repo", 2, 20)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(issues) != 1 || issues[0].Title == "" || issues[0].Author == "" || issues[0].UpdatedAt.IsZero() || issues[0].WebURL == "" {
+				t.Fatalf("issues=%+v", issues)
+			}
+			if hasMoreIssues {
+				t.Fatal("expected no additional Issue page")
+			}
+			pulls, hasMorePulls, err := client.ListPullRequests(context.Background(), Token{AccessToken: "token"}, "team/repo", 2, 20)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(pulls) != 1 || pulls[0].Title == "" || pulls[0].Author == "" || pulls[0].UpdatedAt.IsZero() || pulls[0].WebURL == "" {
+				t.Fatalf("pull requests=%+v", pulls)
+			}
+			if hasMorePulls {
+				t.Fatal("expected no additional PR page")
+			}
+		})
+	}
+}

@@ -279,6 +279,26 @@ func (p *Postgres) ListIssuePlansByProvider(ctx context.Context, ownerID, provid
 	return p.listIssuePlans(ctx, ownerID, providerName, status, limit, offset)
 }
 
+func (p *Postgres) ImportedIssueNumbers(ctx context.Context, ownerID, providerName, projectPath string) ([]int, error) {
+	if err := p.claimLegacyRows(ctx, ownerID); err != nil {
+		return nil, err
+	}
+	rows, err := p.db.QueryContext(ctx, `SELECT issue_iid FROM issue_plans WHERE owner_id=$1 AND provider=$2 AND project_path=$3`, ownerID, providerName, projectPath)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	numbers := make([]int, 0)
+	for rows.Next() {
+		var number int
+		if err := rows.Scan(&number); err != nil {
+			return nil, err
+		}
+		numbers = append(numbers, number)
+	}
+	return numbers, rows.Err()
+}
+
 func (p *Postgres) listIssuePlans(ctx context.Context, ownerID, providerName, status string, limit, offset int) ([]model.IssuePlan, error) {
 	if err := p.claimLegacyRows(ctx, ownerID); err != nil {
 		return nil, err

@@ -30,6 +30,7 @@ type Store interface {
 	ListIssuePlansByProvider(context.Context, string, string, string, int, int) ([]model.IssuePlan, error)
 	GetIssuePlan(context.Context, string, string) (model.IssuePlan, error)
 	ImportIssue(context.Context, model.IssuePlan) (model.IssuePlan, bool, error)
+	ImportedIssueNumbers(context.Context, string, string, string) ([]int, error)
 	SaveWorkflowLayout(context.Context, string, string, int, []model.Subtask) (model.IssuePlan, error)
 	InboxSummary(context.Context, string) (model.InboxSummary, error)
 	RunsSummary(context.Context, string, int) (model.RunsSummary, error)
@@ -155,6 +156,199 @@ func (a *App) ListProviderRepositoryCandidates(ctx context.Context, providerName
 		return candidates[i].Name < candidates[j].Name
 	})
 	return candidates, nil
+}
+
+func (a *App) GetRepository(ctx context.Context, repositoryID string) (model.Repository, error) {
+	return a.ownedRepository(ctx, repositoryID)
+}
+
+func (a *App) ListRepositoryIssues(ctx context.Context, repositoryID string, page, perPage int) (model.RepositoryIssuePage, error) {
+	if !validPageRequest(page, perPage) {
+		return model.RepositoryIssuePage{}, ErrInvalid
+	}
+	repo, err := a.ownedRepository(ctx, repositoryID)
+	if err != nil {
+		return model.RepositoryIssuePage{}, err
+	}
+	if !repositoryHasPurpose(repo, "issue") {
+		return model.RepositoryIssuePage{}, ErrNotFound
+	}
+	client, err := a.providerClient(repo.Provider)
+	if err != nil {
+		return model.RepositoryIssuePage{}, err
+	}
+	importedNumbers, err := a.store.ImportedIssueNumbers(ctx, auth.UserID(ctx), repo.Provider, repo.ProjectPath)
+	if err != nil {
+		return model.RepositoryIssuePage{}, err
+	}
+	imported := make(map[int]struct{}, len(importedNumbers))
+	for _, number := range importedNumbers {
+		imported[number] = struct{}{}
+	}
+	var issues []provider.Issue
+	var hasMore bool
+	err = a.withProviderToken(ctx, repo.Provider, func(token provider.Token) error {
+		var callErr error
+		issues, hasMore, callErr = client.ListIssues(ctx, token, repo.ProjectPath, page, perPage)
+		return callErr
+	})
+	if errors.Is(err, provider.ErrNotFound) {
+		return model.RepositoryIssuePage{}, ErrNotFound
+	}
+	if err != nil {
+		return model.RepositoryIssuePage{}, err
+	}
+	items := make([]model.RepositoryIssueCandidate, 0, len(issues))
+	for _, issue := range issues {
+		_, alreadyImported := imported[issue.Number]
+		items = append(items, model.RepositoryIssueCandidate{Number: issue.Number, Title: issue.Title, State: issue.State, Author: issue.Author, WebURL: issue.WebURL, UpdatedAt: issue.UpdatedAt, Imported: alreadyImported})
+	}
+	return model.RepositoryIssuePage{Items: items, Page: page, PerPage: perPage, HasMore: hasMore}, nil
+}
+
+func (a *App) ListRepositoryPullRequests(ctx context.Context, repositoryID string, page, perPage int) (model.RepositoryPullRequestPage, error) {
+	if !validPageRequest(page, perPage) {
+		return model.RepositoryPullRequestPage{}, ErrInvalid
+	}
+	repo, err := a.ownedRepository(ctx, repositoryID)
+	if err != nil {
+		return model.RepositoryPullRequestPage{}, err
+	}
+	client, err := a.providerClient(repo.Provider)
+	if err != nil {
+		return model.RepositoryPullRequestPage{}, err
+	}
+	var pullRequests []provider.PullRequest
+	var hasMore bool
+	err = a.withProviderToken(ctx, repo.Provider, func(token provider.Token) error {
+		var callErr error
+		pullRequests, hasMore, callErr = client.ListPullRequests(ctx, token, repo.ProjectPath, page, perPage)
+		return callErr
+	})
+	if errors.Is(err, provider.ErrNotFound) {
+		return model.RepositoryPullRequestPage{}, ErrNotFound
+	}
+	if err != nil {
+		return model.RepositoryPullRequestPage{}, err
+	}
+	items := make([]model.RepositoryPullRequest, 0, len(pullRequests))
+	for _, pullRequest := range pullRequests {
+		items = append(items, model.RepositoryPullRequest{Number: pullRequest.Number, Title: pullRequest.Title, State: pullRequest.State, Author: pullRequest.Author, WebURL: pullRequest.WebURL, UpdatedAt: pullRequest.UpdatedAt})
+	}
+	return model.RepositoryPullRequestPage{Items: items, Page: page, PerPage: perPage, HasMore: hasMore}, nil
+}
+
+func (a *App) ImportRepositoryIssues(ctx context.Context, repositoryID string, issueNumbers []int) (model.IssueBatchResult, error) {
+	numbers, err := normalizeIssueNumbers(issueNumbers)
+	if err != nil {
+		return model.IssueBatchResult{}, err
+	}
+	repo, err := a.ownedRepository(ctx, repositoryID)
+	if err != nil {
+		return model.IssueBatchResult{}, err
+	}
+	if !repositoryHasPurpose(repo, "issue") {
+		return model.IssueBatchResult{}, ErrNotFound
+	}
+	client, err := a.providerClient(repo.Provider)
+	if err != nil {
+		return model.IssueBatchResult{}, err
+	}
+	issues := make([]provider.Issue, 0, len(numbers))
+	err = a.withProviderToken(ctx, repo.Provider, func(token provider.Token) error {
+		for _, number := range numbers {
+			issue, callErr := client.GetIssue(ctx, token, repo.ProjectPath, number)
+			if callErr != nil {
+				return callErr
+			}
+			issues = append(issues, issue)
+		}
+		return nil
+	})
+	if errors.Is(err, provider.ErrNotFound) {
+		return model.IssueBatchResult{}, ErrNotFound
+	}
+	if err != nil {
+		return model.IssueBatchResult{}, err
+	}
+	result := model.IssueBatchResult{Items: make([]model.IssuePlan, 0, len(issues))}
+	for index, issue := range issues {
+		number := issue.Number
+		if number < 1 {
+			number = numbers[index]
+		}
+		item, created, importErr := a.store.ImportIssue(ctx, model.IssuePlan{ID: uuid.NewString(), OwnerID: auth.UserID(ctx), Provider: repo.Provider, ProjectPath: repo.ProjectPath, ProviderProjectID: repo.ProviderProjectID, IssueIID: number, Title: issue.Title, Description: issue.Body, GitLabState: issue.State, WebURL: issue.WebURL, Status: "DRAFT"})
+		if importErr != nil {
+			return model.IssueBatchResult{}, importErr
+		}
+		result.Items = append(result.Items, item)
+		if created {
+			result.Created++
+		} else {
+			result.Updated++
+		}
+	}
+	return result, nil
+}
+
+func (a *App) ownedRepository(ctx context.Context, repositoryID string) (model.Repository, error) {
+	repositoryID = strings.TrimSpace(repositoryID)
+	if repositoryID == "" {
+		return model.Repository{}, ErrInvalid
+	}
+	repos, err := a.store.ListRepositories(ctx, auth.UserID(ctx))
+	if err != nil {
+		return model.Repository{}, err
+	}
+	for _, repo := range repos {
+		if repo.ID == repositoryID {
+			return repo, nil
+		}
+	}
+	return model.Repository{}, ErrNotFound
+}
+
+func (a *App) providerClient(providerName string) (provider.Client, error) {
+	client := a.providers[providerName]
+	if client == nil || !client.Configured() {
+		return nil, auth.ErrNotConfigured
+	}
+	return client, nil
+}
+
+func repositoryHasPurpose(repo model.Repository, purpose string) bool {
+	for _, value := range repo.Purposes {
+		if value == purpose {
+			return true
+		}
+	}
+	return repo.Kind == purpose
+}
+
+func normalizeIssueNumbers(values []int) ([]int, error) {
+	if len(values) == 0 || len(values) > 100 {
+		return nil, ErrInvalid
+	}
+	seen := make(map[int]struct{}, len(values))
+	result := make([]int, 0, len(values))
+	for _, number := range values {
+		if number < 1 {
+			return nil, ErrInvalid
+		}
+		if _, exists := seen[number]; exists {
+			continue
+		}
+		seen[number] = struct{}{}
+		result = append(result, number)
+	}
+	if len(result) == 0 {
+		return nil, ErrInvalid
+	}
+	return result, nil
+}
+
+func validPageRequest(page, perPage int) bool {
+	return page > 0 && perPage > 0 && perPage <= 100
 }
 
 func (a *App) RegisterProviderRepositories(ctx context.Context, providerName string, selections []RepositorySelection) (model.RepositoryBatchResult, error) {
