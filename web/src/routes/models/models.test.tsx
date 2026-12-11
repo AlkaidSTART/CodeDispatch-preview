@@ -15,8 +15,9 @@ afterEach(() => {
 
 describe('ModelsPage', () => {
   it('loads gateway config, probes models, and saves routing settings', async () => {
-    const fetchMock = vi.fn(
-      (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const fetchMock = vi.fn<
+      (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>
+    >((input, init) => {
         const url = String(input)
         const method = init?.method ?? 'GET'
         if (url === '/api/v1/llm/config' && method === 'GET') {
