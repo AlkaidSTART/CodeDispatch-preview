@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"net/http"
 	"net/url"
 	"sort"
 	"strings"
@@ -49,6 +50,7 @@ type App struct {
 	providers map[string]provider.Client
 	auth      *auth.Service
 	cfg       *config.Config
+	llmClient *http.Client
 }
 
 func New(store Store, gitlab *GitLabClient, cfg *config.Config) *App {
@@ -701,6 +703,15 @@ func (a *App) SettingsForUser(ctx context.Context) (model.Settings, error) {
 				settings.Providers[i].Connected = true
 				settings.Providers[i].Account = credential.Account
 			}
+		}
+	}
+	if llmCfg, err := a.GetLLMGatewayConfig(ctx); err == nil && llmCfg.Source == "user" {
+		settings.LLM.Configured = llmCfg.Configured
+		settings.LLM.BaseURL = llmCfg.BaseURL
+		if llmCfg.CodingModel != "" {
+			settings.LLM.DefaultModel = llmCfg.CodingModel
+		} else if llmCfg.DefaultModel != "" {
+			settings.LLM.DefaultModel = llmCfg.DefaultModel
 		}
 	}
 	return settings, nil

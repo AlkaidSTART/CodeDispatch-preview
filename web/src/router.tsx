@@ -12,6 +12,7 @@ import { InboxPage } from './routes/inbox'
 import { IssueDetailPage } from './routes/issues/$issueId'
 import { IssuesPage } from './routes/issues'
 import { LoginPage } from './routes/login'
+import { ModelsPage } from './routes/models'
 import { ReposPage } from './routes/repos'
 import { RepositoryDetailPage } from './routes/repos/$repoId'
 import { RunsPage } from './routes/runs'
@@ -89,6 +90,12 @@ const repositoryDetailRoute = createRoute({
   component: RepositoryDetailPage,
 })
 
+const modelsRoute = createRoute({
+  getParentRoute: () => appLayoutRoute,
+  path: '/models',
+  component: ModelsPage,
+})
+
 const settingsRoute = createRoute({
   getParentRoute: () => appLayoutRoute,
   path: '/settings',
@@ -105,6 +112,7 @@ const routeTree = rootRoute.addChildren([
     runsRoute,
     reposRoute,
     repositoryDetailRoute,
+    modelsRoute,
     settingsRoute,
   ]),
 ])

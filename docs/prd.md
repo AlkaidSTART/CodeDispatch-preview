@@ -1,9 +1,9 @@
 # 前端 AI 研发编排工作台 — 产品需求文档 (PRD)
 
-> **文档状态**：v1.2（GitLab / GitHub / Gitee 多平台 MVP）
+> **文档状态**：v1.3（GitLab / GitHub / Gitee 多平台 + 自建 Outbound Runner 演进方案）
 > **目标用户**：内部前端研发团队
-> **平台范围**：CodeDispatch 本地账号用于平台登录；GitLab CE 18.5.2、GitHub.com、Gitee.com OAuth 用于仓库访问授权，三平台均支持首阶段 Issue 来源和仓库登记
-> **平台技术栈**：Go（Gin / Echo）+ React（TypeScript）+ PostgreSQL + Asynq / Redis
+> **平台范围**：CodeDispatch 本地账号用于平台登录；GitLab CE 18.5.2、GitHub.com、Gitee.com OAuth 用于仓库访问授权，三平台均支持 Issue 来源、目标代码仓库登记与跨平台变更交付
+> **平台技术栈**：Go（Gin）+ React（TypeScript）+ PostgreSQL + 自建 Outbound Runner（Docker / Native 沙箱 + OpenCode）
 
 ---
 
@@ -18,13 +18,13 @@
 
 ### 1.2 核心定位
 本平台定位为**面向内部前端团队的跨平台、跨仓库 AI 研发编排工作台（变更编排状态机 + 人工审查工作台）**：
-- **首阶段已交付能力**：通过本地用户名/密码注册和登录；在系统设置中按当前本地账号连接 GitLab、GitHub、Gitee OAuth 并读取仓库权限；从三平台已登记的 Issue 仓库导入 Issue；登记三平台 Issue 仓库和目标代码仓库；编辑、配置目标仓库与执行波次并保存拆分草案。来源 Issue 和目标仓库可以属于不同平台。
-- **后续执行闭环规划**：Agent 派发、自检、跨平台分支推送、PR/MR 创建与审查、CI/Webhook 回调、评论回写、合并和 Issue 关闭仍是规划能力。本阶段保存计划不会触发 Agent 或 Runner，界面不得将规划能力显示为已开放。
+- **首阶段已交付能力**：通过本地用户名/密码注册和登录；在系统设置中按当前本地账号连接 GitLab、GitHub、Gitee OAuth 并读取仓库权限；从三平台已登记的 Issue 仓库导入 Issue；登记三平台 Issue 仓库和目标代码仓库；编辑、配置目标仓库与执行波次并保存拆分草案；通过独立路由 `/models` 配置 LLM 网关与模型路由。来源 Issue 和目标仓库可以属于不同平台。
+- **执行闭环演进方案**：采用借鉴 LoopForge 思路的**自建纯出站执行机器（Outbound Runner）+ 隔离沙箱**替代早期 GitLab CI Runner 方案——先在开发者本机（macOS Docker）跑通闭环，再平滑部署到 Linux 服务器集群；初期执行器采用 **OpenCode + LLM 网关**；跨仓库波次（Wave）之间强制经**人工确认 Review + 小弹窗二次确认**方可推进。
 - **设计原则**：
-  - **各代码平台作为各自数据源（Source of Truth）**：Issue、仓库、PR/MR、CI 状态和评论保留在对应平台，平台存储授权连接、拆解计划、跨平台任务关联和编排状态。
+  - **各代码平台作为各自数据源（Source of Truth）**：Issue、仓库、PR/MR、CI 状态和评论保留在对应平台，平台存储授权连接、拆解计划、跨平台任务关联、Runner 状态与编排状态。
   - **平台适配器隔离差异**：GitLab Merge Request 与 GitHub/Gitee Pull Request 统一映射为平台内的变更请求抽象；平台能力差异（CI、评论、合并策略、Webhook）按 Provider 能力标记处理。
-  - **执行与验证分离**：首阶段仍使用中央 `agent-runner` Docker Runner；跨平台 clone/push 和变更请求操作由后续 Provider adapter 按目标仓库平台完成。
-  - **人机协同，关键卡口不可绕过**：AI 负责拆解建议与编码执行，人负责把控拆解颗粒度与最终合并放行。
+  - **纯出站 Runner 与多驱动沙箱**：Runner 仅主动向控制面发起 HTTPS（及后续 WSS）出站连接，天然穿透本机与内网环境；任务通过 PostgreSQL 持久化队列 + 租约保活 + 后台 Sweeper 回收保证零丢失；执行期使用 Docker（及后续 Native `seatbelt`/`bwrap`）强隔离沙箱。
+  - **人机协同，关键卡口不可绕过**：AI 负责拆解建议与编码执行，人负责把控拆解颗粒度（卡口①）、**波次间 Review 确认弹窗推进（卡口②）**与最终合并放行（卡口③）。
 
 ### 1.3 非目标（Non-Goals）
 - 不替代 GitLab、GitHub、Gitee 本身的代码托管、Code Review 评论区或常规 CI/CD 流水线。
@@ -47,15 +47,13 @@
 
 ```mermaid
 flowchart TD
-    A["从 GitLab / GitHub / Gitee 导入母 Issue"] --> B["编辑拆分草案"]
-    B --> C["选择任一平台的目标仓库并设置波次"]
-    C --> D["保存草案：仅持久化，不派发 Agent"]
-    subgraph Future["后续执行闭环（本阶段未开放）"]
-        E["Agent 派发与隔离执行"] --> F["目标平台 PR/MR 与 CI 审查"]
-        F --> G["人工审查、评论回写与合并"]
-        G --> H["更新或关闭来源 Issue"]
-    end
-    D -. 后续版本 .-> E
+    A["从 GitLab / GitHub / Gitee 导入母 Issue"] --> B["编辑拆分草案（配置目标仓库与 Wave 波次）"]
+    B --> C["人工卡口①：确认拆分并派发 Wave 1"]
+    C --> D["Outbound Runner 领单 → Docker 沙箱执行 OpenCode + 前端自检"]
+    D --> E["推送分支并创建目标平台 PR/MR（Related to 关联）"]
+    E --> F["人工卡口②：Review 当前波次 → 弹出确认小弹窗推进下一 Wave"]
+    F -. 存在下一波次 .-> D
+    F -- 全部波次完成 --> G["人工卡口③：确认合并（串行合并队列）并关闭母 Issue"]
 ```
 
 ---
@@ -123,7 +121,7 @@ stateDiagram-v2
 |---|---|---|---|
 | CFG-01 | 多平台授权连接 | GitLab、GitHub、Gitee OAuth 均仅用于仓库访问授权，按当前本地账号隔离；支持连接、重新授权和断开，访问令牌使用 AES-GCM 加密存储。 | P0 |
 | CFG-02 | 仓库自动扫描与多用途登记 | 平台 OAuth 连接成功后自动扫描当前账号可访问的 GitLab/GitHub/Gitee 仓库；预览候选仓库并批量确认登记，同一仓库可同时作为 Issue 来源和目标代码仓库；记录平台、平台仓库 ID、默认分支、技术栈、仓库说明及 Agent 镜像。 | P0 |
-| CFG-03 | 多模型与 LLM 网关管理 | 对接统一 LLM 网关（如 LiteLLM / new-api），支持配置多个外部大模型供应商（Claude / OpenAI / DeepSeek / 通义等）；支持分别为"任务拆分"、"Agent 编码"、"AI Review"指定默认模型。 | P0 |
+| CFG-03 | 多模型与 LLM 网关配置路由（`/models`） | 提供独立一级路由 `/models` 对接统一 OpenAI 兼容 LLM 网关（如 LiteLLM / new-api），支持加密保存网关 Base URL 与 API Key、一键探测连通并拉取模型列表、分别为"默认"、"任务拆分"、"Agent 编码"、"AI Review"指定模型路由。 | P0 |
 | CFG-04 | Provider Webhook 配置与健康检查 | 按 GitLab/GitHub/Gitee adapter 配置和校验 PR/MR、CI、Issue 事件 Webhook 及中央 Runner 触发能力。 | P1 |
 | CFG-05 | 本地账号登录 | 首次使用者创建唯一用户名和密码；密码使用 bcrypt 哈希存储，通过 HttpOnly Cookie 会话登录。代码平台 OAuth 不参与平台身份认证。 | P0 |
 
@@ -134,17 +132,17 @@ stateDiagram-v2
 | PLN-01 | 多平台 Issue 同步与导入 | 首阶段可从已登记的 GitLab、GitHub、Gitee Issue 仓库通过项目路径和 Issue 编号手动导入；Webhook 自动导入及附件/评论上下文读取列入后续阶段。 | P0 |
 | PLN-02 | AI 自动拆分草案 | 后续能力：基于 Issue 内容与已登记业务仓库的上下文描述，调用 LLM 生成结构化拆分草案。首阶段由用户手动编辑子任务，不调用 LLM 生成。 | 后续阶段 |
 | PLN-03 | 拆分草案编辑与保存 | 首阶段提供可视化界面，支持人工增删子任务、调整颗粒度、修改跨平台目标仓库、润色 Prompt、调整波次并版本化保存。派发确认与 Agent 执行尚未开放。 | P0 |
-| PLN-04 | 轻量级先后顺序标记 | 首阶段允许在拆分草案中设置执行波次和波次内顺序，并随草案保存；波次调度执行属于后续阶段。 | P0 |
+| PLN-04 | 波次编排与人工 Review 确认推进弹窗 | 支持在拆分草案中设置执行波次（Wave）和波次内顺序；执行阶段 Wave N 全部子任务产出 PR/MR 后进入待审查状态，**必须由人工确认 Review 后才可推进至 Wave N+1**，点击推进时弹出确认小弹窗（展示本波次 PR/MR 状态、下一波次目标仓库预览、是否注入上游改动摘要及二次确认勾选）。 | P0 |
 
-### 4.3 后续阶段：执行调度与 Docker 隔离运行
+### 4.3 执行调度、Outbound Runner 与沙箱隔离运行
 
 | 编号 | 功能项 | 需求描述 | 优先级 |
 |---|---|---|---|
-| EXE-01 | 多 Issue 并行调度 | 支持同时运行多个母 Issue 及同一 Issue 下的多个无依赖子任务，通过队列控制全局并发上限，避免打满 Runner 资源或触发模型 API 限流。 | 后续阶段 |
-| EXE-02 | 中央 `agent-runner` 隔离执行 | 通过中央 Runner 和目标仓库 Provider adapter 执行 clone、push、建分支与 PR/MR 操作。 | 后续阶段 |
-| EXE-03 | 前端工具链自检 | 容器镜像内置 Node、pnpm/yarn、私服配置与依赖缓存；Agent 修改代码后运行 lint、类型检查、单测和构建。 | 后续阶段 |
-| EXE-04 | 执行日志与状态追踪 | Provider adapter 接收各平台 Pipeline/CI 与 PR/MR 事件，展示目标平台 Job 日志和变更请求链接。 | 后续阶段 |
-| EXE-05 | 手动中止与重试 | 支持对执行中/失败的子任务执行取消或修改 Prompt 后重试。 | 后续阶段 |
+| EXE-01 | 多 Issue 与波次并发调度 | 基于 PostgreSQL `runner_tasks` 持久化队列与租约机制（`lease_until` + 15s Sweeper 回收）控制并发上限；同 Wave 内无依赖子任务可并行，跨 Wave 严格经人工 Review 弹窗确认推进。 | P0 |
+| EXE-02 | 自建 Outbound Runner（先本机 → 后服务器） | 独立 Go 守护进程 `codedispatch-runner`，通过一次性绑定码注册并纯出站连接控制面（HTTPS 长轮询领单/心跳/租约/日志上报，后续扩展 WSS 实时控制）；先运行在开发者本机，后续平滑部署至 Linux 服务器执行池。 | P0 |
+| EXE-03 | 沙箱隔离与 OpenCode 前端自检 | 统一 `Sandbox` 抽象，首期使用 Docker 驱动（非特权、`--cap-drop=ALL`、资源限额、非 root UID 映射、任务级凭据内存注入与终态擦除），后续扩展 Native（macOS `seatbelt` / Linux `bwrap`）。容器内运行 OpenCode + LLM 网关改代码，执行 lint/type-check/test/build 自检并支持失败自动回炉。 | P0 |
+| EXE-04 | 实时执行日志与状态追踪 | Runner 批量上报 `runner_task_events`（`(task_id, seq)` 去重），控制面展示实时执行日志、子任务状态与跨平台 PR/MR 链接。 | P0 |
+| EXE-05 | 手动中止与重试 | 支持对执行中/失败的子任务下发取消信号（通过租约续期 / 控制查询感知）或修改 Prompt 后重试。 | P0 |
 
 ### 4.4 后续阶段：审查工作台与人工卡口②
 
@@ -174,13 +172,17 @@ stateDiagram-v2
 ```mermaid
 flowchart LR
     subgraph Platform ["Web 编排工作台 (Go + React)"]
-        UI["React 前端工作台"]
-        API["Go (Gin / Echo) 后端"]
-        DB[("PostgreSQL (Plan/Task/Audit)")]
-        MQ[("Redis + Asynq (调度/合并队列)")]
+        UI["React 前端工作台<br/>(/issues /models /runners /runs)"]
+        API["Go (Gin) 控制面后端<br/>(波次调度 / Runner API / Sweeper)"]
+        DB[("PostgreSQL<br/>(Plan/Task/LLMConfig/Runners/Tasks/Events)")]
         UI <--> API
         API <--> DB
-        API <--> MQ
+    end
+
+    subgraph RunnerNode ["执行机器 (Outbound Runner: 先本机 → 后服务器)"]
+        DAEMON["codedispatch-runner Daemon<br/>(出站 HTTPS 长轮询/租约/日志)"]
+        SANDBOX["隔离沙箱 (Docker / 后续 Native)<br/>(OpenCode + 前端工具链自检)"]
+        DAEMON --> SANDBOX
     end
 
     subgraph LLM ["模型层"]
@@ -190,33 +192,28 @@ flowchart LR
     end
 
     subgraph Providers ["代码托管平台"]
-        GL["GitLab CE · OAuth 仓库授权 / Runner"]
-        GH["GitHub"]
-        GT["Gitee"]
-        RUNNER["中央 agent-runner 仓库 + Docker Runner"]
-        REPOS["GitLab / GitHub / Gitee 仓库、Issue、PR/MR 与原有 CI"]
+        REPOS["GitLab / GitHub / Gitee<br/>仓库、Issue、PR/MR 与原有 CI"]
     end
 
-    API -- "1. 拆分 / AI Review (OpenAI 兼容 SDK)" --> GW
-    API -- "2. GitLab Pipeline Trigger API" --> RUNNER
-    RUNNER -- "3. Agent 编码调用" --> GW
-    RUNNER -- "4. Clone / Push / 创建 PR 或 MR (目标平台 Token)" --> REPOS
-    REPOS -- "5. Webhook (PR/MR / CI 事件)" --> API
-    API -- "6. Rebase / 合并 / Issue 回写 (按 Provider 授权)" --> REPOS
+    API -- "1. 拆分 / AI Review / 连通探测" --> GW
+    DAEMON <-- "2. Outbound HTTPS (Register/Claim/Lease/Events/Complete)" --> API
+    SANDBOX -- "3. OpenCode 编码调用 (动态注入网关 Key)" --> GW
+    SANDBOX -- "4. Clone / Push 工作分支 (内存 Git Helper)" --> REPOS
+    API -- "5. 创建 PR/MR · 进度回写 · 合并 (Provider Adapter)" --> REPOS
 ```
 
 ### 5.2 核心技术选型
 
 | 层级 | 推荐方案 | 说明 |
 |---|---|---|
-| 后端服务 | Go（Gin / Echo） | 高并发、低资源占用、单二进制部署简便；本地账号会话与三平台 OAuth 仓库授权解耦。 |
-| 前端工作台 | React + TypeScript | 展示母 Issue 看板、拆分编辑器、聚合审查视图。 |
-| 数据存储 | PostgreSQL + GORM / sqlc | 存储编排状态、拆分记录、审计日志、模型费用统计。 |
-| 异步队列 | Redis + Asynq | 负责子任务并发调度、Webhook 异步消费、按仓库维度的串行合并队列。 |
+| 后端服务 | Go（Gin） | 高并发、低资源占用、单二进制部署简便；本地账号会话与三平台 OAuth 仓库授权解耦。 |
+| 前端工作台 | React + TypeScript | 展示母 Issue 看板、波次拆分编辑器、人工 Review 推进小弹窗、`/models` 网关配置页与聚合审查视图。 |
+| 数据存储与任务队列 | PostgreSQL | 存储编排状态、加密 LLM 网关配置、Runner 注册表与 `runner_tasks` 持久化任务队列（基于行锁 + 租约 + Sweeper，MVP 阶段不强依赖 Redis）。 |
+| 执行机器（Runner） | 自建 Go 二进制 `codedispatch-runner` | 纯出站 HTTPS 连接，借鉴 LoopForge Runner/Sandbox 方案；先跑开发者本机，后续零协议改造部署到 Linux 服务器。 |
+| 沙箱隔离 | Docker（首期）+ Native `seatbelt`/`bwrap`（后续） | 默认非特权、`--cap-drop=ALL`、资源限额、任务级临时凭据注入与终态擦除。 |
 | Provider 集成 | Go Provider adapter 接口 | 分别对接 GitLab、GitHub、Gitee REST/OAuth/Webhook；内部统一 Issue、Repository、PullRequest/MergeRequest、CI 状态模型。 |
-| 平台侧 LLM | `openai-go`（OpenAI 兼容客户端） | 通过统一 LLM 网关调用多模型，支持结构化输出（Structured Output），适合生成拆分 JSON。 |
-| 执行侧 Agent | OpenCode / aider / OpenHands（可插拔） | 需支持 Headless CLI 运行与 OpenAI 兼容接口，以适配多模型网关。 |
-| LLM 网关 | LiteLLM Proxy 或 new-api | 统一多模型接口、集中管控 API Key、限流、审计与费用统计。 |
+| 执行侧 Agent | OpenCode（首期，后续可扩展多 CLI） | 支持 Headless CLI 运行与 OpenAI 兼容网关配置。 |
+| LLM 网关 | LiteLLM Proxy 或 new-api | 通过 `/models` 独立路由加密配置，统一多模型接口、限流与费用统计。 |
 
 ---
 

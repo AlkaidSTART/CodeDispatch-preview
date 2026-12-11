@@ -60,6 +60,9 @@ func New(cfg *config.Config, logger *slog.Logger, app *service.App) *gin.Engine 
 		protected.DELETE("/auth/:provider", providerAPI.Disconnect)
 		protected.GET("/runs", api.Runs)
 		protected.GET("/settings", api.Settings)
+		protected.GET("/llm/config", api.GetLLMGatewayConfig)
+		protected.PUT("/llm/config", api.SaveLLMGatewayConfig)
+		protected.POST("/llm/test", api.TestLLMGateway)
 	}
 
 	return r

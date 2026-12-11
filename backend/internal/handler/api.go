@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	"codedispatch-preview/internal/auth"
 	"codedispatch-preview/internal/model"
 	"codedispatch-preview/internal/repository"
 	"codedispatch-preview/internal/service"
@@ -186,6 +187,63 @@ func (h *APIHandler) Settings(c *gin.Context) {
 		return
 	}
 	response.OK(c, settings)
+}
+
+func (h *APIHandler) GetLLMGatewayConfig(c *gin.Context) {
+	cfg, err := h.app.GetLLMGatewayConfig(c.Request.Context())
+	if err != nil {
+		response.InternalError(c, "读取 LLM 网关配置失败")
+		return
+	}
+	response.OK(c, cfg)
+}
+
+func (h *APIHandler) SaveLLMGatewayConfig(c *gin.Context) {
+	var req model.LLMGatewayConfigInput
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.BadRequest(c, "请求参数格式无效")
+		return
+	}
+	cfg, err := h.app.SaveLLMGatewayConfig(c.Request.Context(), req)
+	if errors.Is(err, service.ErrInvalid) {
+		response.BadRequest(c, "请提供有效的 http(s) 网关地址和模型配置")
+		return
+	}
+	if errors.Is(err, auth.ErrNotConfigured) {
+		response.Error(c, http.StatusServiceUnavailable, http.StatusServiceUnavailable, "服务端未配置 TOKEN_ENCRYPTION_KEY，无法加密保存 API Key")
+		return
+	}
+	if errors.Is(err, auth.ErrInvalidSession) {
+		response.Error(c, http.StatusUnauthorized, http.StatusUnauthorized, "请先登录")
+		return
+	}
+	if err != nil {
+		response.InternalError(c, "保存 LLM 网关配置失败")
+		return
+	}
+	response.OK(c, cfg)
+}
+
+func (h *APIHandler) TestLLMGateway(c *gin.Context) {
+	var req model.LLMGatewayTestInput
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.BadRequest(c, "请求参数格式无效")
+		return
+	}
+	result, err := h.app.TestLLMGateway(c.Request.Context(), req)
+	if errors.Is(err, service.ErrInvalid) {
+		response.BadRequest(c, "请先填写有效的 http(s) 网关地址")
+		return
+	}
+	if errors.Is(err, auth.ErrNotConfigured) {
+		response.Error(c, http.StatusServiceUnavailable, http.StatusServiceUnavailable, "服务端未配置 TOKEN_ENCRYPTION_KEY，无法解密已保存的 API Key")
+		return
+	}
+	if err != nil {
+		response.InternalError(c, "测试 LLM 网关失败")
+		return
+	}
+	response.OK(c, result)
 }
 func queryInt(c *gin.Context, key string, fallback int) (int, error) {
 	value := c.Query(key)

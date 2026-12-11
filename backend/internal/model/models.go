@@ -169,3 +169,53 @@ type PolicySettings struct {
 	RunTimeoutSeconds int `json:"run_timeout_seconds"`
 	AutoRetryCount    int `json:"auto_retry_count"`
 }
+
+type LLMGatewayConfig struct {
+	Configured      bool       `json:"configured"`
+	Source          string     `json:"source"`
+	BaseURL         string     `json:"base_url"`
+	HasAPIKey       bool       `json:"has_api_key"`
+	APIKeyHint      string     `json:"api_key_hint,omitempty"`
+	AvailableModels []string   `json:"available_models"`
+	DefaultModel    string     `json:"default_model"`
+	SplitModel      string     `json:"split_model"`
+	CodingModel     string     `json:"coding_model"`
+	ReviewModel     string     `json:"review_model"`
+	UpdatedAt       *time.Time `json:"updated_at,omitempty"`
+}
+
+type LLMGatewayConfigInput struct {
+	BaseURL         string   `json:"base_url"`
+	APIKey          string   `json:"api_key"`
+	ClearAPIKey     bool     `json:"clear_api_key"`
+	AvailableModels []string `json:"available_models"`
+	DefaultModel    string   `json:"default_model"`
+	SplitModel      string   `json:"split_model"`
+	CodingModel     string   `json:"coding_model"`
+	ReviewModel     string   `json:"review_model"`
+}
+
+type LLMGatewayTestInput struct {
+	BaseURL string `json:"base_url"`
+	APIKey  string `json:"api_key"`
+}
+
+type LLMGatewayTestResult struct {
+	OK        bool     `json:"ok"`
+	LatencyMS int64    `json:"latency_ms"`
+	Models    []string `json:"models"`
+	Message   string   `json:"message"`
+}
+
+type StoredLLMGatewayConfig struct {
+	UserID          string
+	BaseURL         string
+	APIKeyEncrypted []byte
+	APIKeyHint      string
+	AvailableModels []string
+	DefaultModel    string
+	SplitModel      string
+	CodingModel     string
+	ReviewModel     string
+	UpdatedAt       time.Time
+}

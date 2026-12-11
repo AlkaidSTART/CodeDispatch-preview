@@ -302,7 +302,11 @@ func (s *Service) refreshCredential(ctx context.Context, userID, providerName st
 }
 
 func (s *Service) encrypt(plain []byte) ([]byte, error) {
-	block, err := aes.NewCipher(s.key)
+	return Encrypt(plain, s.key)
+}
+
+func Encrypt(plain, key []byte) ([]byte, error) {
+	block, err := aes.NewCipher(key)
 	if err != nil {
 		return nil, err
 	}

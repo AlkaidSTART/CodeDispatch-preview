@@ -1,5 +1,6 @@
 import type { Icon } from '@phosphor-icons/react'
 import {
+  CpuIcon,
   GitBranchIcon,
   KanbanIcon,
   PulseIcon,
@@ -8,7 +9,7 @@ import {
 } from '@phosphor-icons/react'
 
 export type SidebarRoutePath =
-  '/inbox' | '/issues' | '/runs' | '/repos' | '/settings'
+  '/inbox' | '/issues' | '/runs' | '/repos' | '/models' | '/settings'
 
 export interface NavItem {
   to: SidebarRoutePath
@@ -59,9 +60,15 @@ export const SIDEBAR_SECTIONS: NavSection[] = [
         icon: GitBranchIcon,
       },
       {
+        to: '/models',
+        label: '模型网关',
+        description: 'LLM 网关接入与场景模型路由',
+        icon: CpuIcon,
+      },
+      {
         to: '/settings',
         label: '系统设置',
-        description: '平台连接、LLM 网关与策略',
+        description: '平台连接、账号与运行策略',
         icon: SlidersHorizontalIcon,
       },
     ],
