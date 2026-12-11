@@ -243,23 +243,37 @@ func containsString(items []string, target string) bool {
 	return false
 }
 
+func nonNilStringSlice(values []string) []string {
+	if values == nil {
+		return []string{}
+	}
+	return values
+}
+
 func (p *Postgres) repositoryByID(ctx context.Context, id string) (model.Repository, error) {
 	return scanRepository(p.db.QueryRowContext(ctx, `SELECT id, COALESCE(owner_id, ''), kind, purposes, provider, project_path, provider_project_id, name, web_url, clone_url, default_branch, description, tech_stack, agent_image, created_at FROM repositories WHERE id = $1`, id))
 }
 
 type rowScanner interface{ Scan(...any) error }
 
-const issuePlanSelectColumns = `id, COALESCE(owner_id, ''), provider, project_path, provider_project_id, issue_iid, title, description, gitlab_state, source_state_reason, source_updated_at, source_synced_at, web_url, status, workflow_revision, created_at, updated_at`
+const issuePlanSelectColumns = `id, COALESCE(owner_id, ''), provider, project_path, provider_project_id, issue_iid, title, description, gitlab_state, labels, source_state_reason, source_updated_at, source_synced_at, web_url, status, workflow_revision, created_at, updated_at`
 
 func scanIssuePlan(row rowScanner) (model.IssuePlan, error) {
 	var item model.IssuePlan
 	var sourceReason string
 	var sourceUpdated, sourceSynced sql.NullTime
-	err := row.Scan(&item.ID, &item.OwnerID, &item.Provider, &item.ProjectPath, &item.ProviderProjectID, &item.IssueIID, &item.Title, &item.Description, &item.GitLabState, &sourceReason, &sourceUpdated, &sourceSynced, &item.WebURL, &item.Status, &item.WorkflowRevision, &item.CreatedAt, &item.UpdatedAt)
+	var labelsJSON []byte
+	err := row.Scan(&item.ID, &item.OwnerID, &item.Provider, &item.ProjectPath, &item.ProviderProjectID, &item.IssueIID, &item.Title, &item.Description, &item.GitLabState, &labelsJSON, &sourceReason, &sourceUpdated, &sourceSynced, &item.WebURL, &item.Status, &item.WorkflowRevision, &item.CreatedAt, &item.UpdatedAt)
 	if err != nil {
 		return model.IssuePlan{}, err
 	}
 	item.StateReason = sourceReason
+	if err := json.Unmarshal(labelsJSON, &item.Labels); err != nil {
+		return model.IssuePlan{}, fmt.Errorf("decode issue labels: %w", err)
+	}
+	if item.Labels == nil {
+		item.Labels = []string{}
+	}
 	if sourceUpdated.Valid {
 		value := sourceUpdated.Time
 		item.SourceUpdatedAt = &value
@@ -499,7 +513,11 @@ func (p *Postgres) ImportIssue(ctx context.Context, item model.IssuePlan) (model
 		item.SourceSyncedAt = &now
 	}
 	var id string
-	err := p.db.QueryRowContext(ctx, `INSERT INTO issue_plans(id, owner_id, provider, project_path, provider_project_id, issue_iid, title, description, gitlab_state, source_state_reason, source_updated_at, source_synced_at, web_url, status) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) ON CONFLICT DO NOTHING RETURNING id`, item.ID, ownerID, item.Provider, item.ProjectPath, item.ProviderProjectID, item.IssueIID, item.Title, item.Description, item.GitLabState, item.StateReason, item.SourceUpdatedAt, item.SourceSyncedAt, item.WebURL, item.Status).Scan(&id)
+	labelsJSON, err := json.Marshal(nonNilStringSlice(item.Labels))
+	if err != nil {
+		return model.IssuePlan{}, false, err
+	}
+	err = p.db.QueryRowContext(ctx, `INSERT INTO issue_plans(id, owner_id, provider, project_path, provider_project_id, issue_iid, title, description, gitlab_state, labels, source_state_reason, source_updated_at, source_synced_at, web_url, status) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) ON CONFLICT DO NOTHING RETURNING id`, item.ID, ownerID, item.Provider, item.ProjectPath, item.ProviderProjectID, item.IssueIID, item.Title, item.Description, item.GitLabState, labelsJSON, item.StateReason, item.SourceUpdatedAt, item.SourceSyncedAt, item.WebURL, item.Status).Scan(&id)
 	created := err == nil
 	if errors.Is(err, sql.ErrNoRows) {
 		err = p.db.QueryRowContext(ctx, `SELECT id FROM issue_plans WHERE owner_id=$1 AND provider=$2 AND provider_project_id=$3 AND issue_iid=$4 ORDER BY updated_at DESC LIMIT 1`, item.OwnerID, item.Provider, item.ProviderProjectID, item.IssueIID).Scan(&id)
@@ -523,7 +541,7 @@ func (p *Postgres) getIssuePlanByID(ctx context.Context, ownerID, id string) (mo
 	return item, err
 }
 
-func (p *Postgres) UpdateIssueSource(ctx context.Context, ownerID, id, state, stateReason string, sourceUpdatedAt, syncedAt time.Time) (model.IssuePlan, error) {
+func (p *Postgres) UpdateIssueSource(ctx context.Context, ownerID, id, state, stateReason string, labels []string, sourceUpdatedAt, syncedAt time.Time) (model.IssuePlan, error) {
 	if ownerID == "" || id == "" {
 		return model.IssuePlan{}, ErrInvalid
 	}
@@ -531,7 +549,11 @@ func (p *Postgres) UpdateIssueSource(ctx context.Context, ownerID, id, state, st
 	if !sourceUpdatedAt.IsZero() {
 		sourceUpdated = sourceUpdatedAt
 	}
-	result, err := p.db.ExecContext(ctx, `UPDATE issue_plans SET gitlab_state=$3, source_state_reason=$4, source_updated_at=$5, source_synced_at=$6 WHERE owner_id=$1 AND id=$2`, ownerID, id, state, stateReason, sourceUpdated, syncedAt)
+	labelsJSON, err := json.Marshal(nonNilStringSlice(labels))
+	if err != nil {
+		return model.IssuePlan{}, err
+	}
+	result, err := p.db.ExecContext(ctx, `UPDATE issue_plans SET gitlab_state=$3, labels=$4, source_state_reason=$5, source_updated_at=$6, source_synced_at=$7 WHERE owner_id=$1 AND id=$2`, ownerID, id, state, labelsJSON, stateReason, sourceUpdated, syncedAt)
 	if err != nil {
 		return model.IssuePlan{}, err
 	}

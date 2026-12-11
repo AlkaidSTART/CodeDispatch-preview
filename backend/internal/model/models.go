@@ -49,6 +49,7 @@ type RepositoryIssueCandidate struct {
 	Title     string    `json:"title"`
 	State     string    `json:"state"`
 	Author    string    `json:"author"`
+	Labels    []string  `json:"labels"`
 	WebURL    string    `json:"web_url"`
 	UpdatedAt time.Time `json:"updated_at"`
 	Imported  bool      `json:"imported"`
@@ -133,6 +134,7 @@ type IssuePlan struct {
 	Title             string     `json:"title"`
 	Description       string     `json:"description"`
 	GitLabState       string     `json:"state"`
+	Labels            []string   `json:"labels"`
 	StateReason       string     `json:"state_reason,omitempty"`
 	SourceUpdatedAt   *time.Time `json:"source_updated_at,omitempty"`
 	SourceSyncedAt    *time.Time `json:"source_synced_at,omitempty"`
@@ -148,6 +150,17 @@ type IssueStateSyncResult struct {
 	Checked int `json:"checked"`
 	Updated int `json:"updated"`
 	Failed  int `json:"failed"`
+}
+
+type IssueLabelInfo struct {
+	Name        string `json:"name"`
+	Color       string `json:"color"`
+	Description string `json:"description"`
+}
+
+type IssueLabelCatalog struct {
+	Selected  []string         `json:"selected"`
+	Available []IssueLabelInfo `json:"available"`
 }
 
 type Subtask struct {

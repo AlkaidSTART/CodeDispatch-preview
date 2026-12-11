@@ -334,6 +334,29 @@ func (h *ProviderAPI) ImportRepositoryIssues(c *gin.Context) {
 	response.OK(c, item)
 }
 
+func (h *ProviderAPI) GetIssueLabels(c *gin.Context) {
+	item, err := h.app.GetIssueLabels(c.Request.Context(), c.Param("issueId"))
+	if respondProviderOperationError(c, err, "读取 Issue Labels 失败", "Issue、仓库或平台标签不存在") {
+		return
+	}
+	response.OK(c, item)
+}
+
+func (h *ProviderAPI) UpdateIssueLabels(c *gin.Context) {
+	var req struct {
+		Labels *[]string `json:"labels" binding:"required"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.BadRequest(c, "labels 必须为字符串数组")
+		return
+	}
+	item, err := h.app.UpdateIssueLabels(c.Request.Context(), c.Param("issueId"), *req.Labels)
+	if respondProviderOperationError(c, err, "更新 Issue Labels 失败", "Issue、仓库或平台标签不存在") {
+		return
+	}
+	response.OK(c, item)
+}
+
 func respondProviderOperationError(c *gin.Context, err error, fallback, notFoundMessage string) bool {
 	if err == nil {
 		return false
@@ -356,6 +379,10 @@ func respondProviderOperationError(c *gin.Context, err error, fallback, notFound
 	}
 	if errors.Is(err, auth.ErrNotConfigured) {
 		response.Error(c, http.StatusBadGateway, http.StatusBadGateway, "请先连接该平台账号")
+		return true
+	}
+	if errors.Is(err, provider.ErrForbidden) {
+		response.Error(c, http.StatusUnauthorized, http.StatusUnauthorized, "平台权限不足，请重新授权并确认已授予 Issue 写入权限")
 		return true
 	}
 	if errors.Is(err, provider.ErrUnavailable) {

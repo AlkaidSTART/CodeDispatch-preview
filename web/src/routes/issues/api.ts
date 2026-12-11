@@ -3,6 +3,7 @@ import { fetchRepositoryIssues, importRepositoryIssues } from '../repos/api'
 import type {
   ImportIssueInput,
   Issue,
+  IssueLabelCatalog,
   IssuePlan,
   IssueStateSyncResult,
   PageData,
@@ -96,6 +97,22 @@ export function refreshIssueState(issueId: string): Promise<IssuePlan> {
     `/issues/${encodeURIComponent(issueId)}/refresh-state`,
     { method: 'POST' },
   )
+}
+
+export function fetchIssueLabels(issueId: string): Promise<IssueLabelCatalog> {
+  return request<IssueLabelCatalog>(
+    `/issues/${encodeURIComponent(issueId)}/labels`,
+  )
+}
+
+export function updateIssueLabels(
+  issueId: string,
+  labels: string[],
+): Promise<IssuePlan> {
+  return request<IssuePlan>(`/issues/${encodeURIComponent(issueId)}/labels`, {
+    method: 'PUT',
+    body: JSON.stringify({ labels }),
+  })
 }
 
 export async function fetchWorkflowRepositories(): Promise<Repository[]> {

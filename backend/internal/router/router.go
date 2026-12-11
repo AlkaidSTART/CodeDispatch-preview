@@ -49,6 +49,8 @@ func New(cfg *config.Config, logger *slog.Logger, app *service.App) *gin.Engine 
 		protected.GET("/issues/:issueId", api.GetIssue)
 		protected.GET("/issues/:issueId/source", providerAPI.GetIssueSourceDetail)
 		protected.POST("/issues/:issueId/refresh-state", api.RefreshIssueState)
+		protected.GET("/issues/:issueId/labels", providerAPI.GetIssueLabels)
+		protected.PUT("/issues/:issueId/labels", providerAPI.UpdateIssueLabels)
 		protected.PUT("/issues/:issueId/plan", api.SaveWorkflowLayout)
 		protected.POST("/issues/import", providerAPI.ImportIssue)
 		protected.GET("/repos", api.ListRepositories)

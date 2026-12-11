@@ -1,6 +1,7 @@
 package provider
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -16,6 +17,7 @@ import (
 
 var ErrNotFound = errors.New("provider resource not found")
 var ErrUnauthorized = errors.New("provider authorization rejected")
+var ErrForbidden = errors.New("provider operation forbidden")
 var ErrUnavailable = errors.New("provider unavailable")
 var ErrInvalid = errors.New("unsupported provider")
 
@@ -48,6 +50,11 @@ type Comment struct {
 	CreatedAt time.Time
 	UpdatedAt time.Time
 }
+type Label struct {
+	Name        string
+	Color       string
+	Description string
+}
 
 type Client interface {
 	Name() string
@@ -64,6 +71,8 @@ type Client interface {
 	ListPullRequests(context.Context, Token, string, int, int) ([]PullRequest, bool, error)
 	ListIssueComments(context.Context, Token, string, int) ([]Comment, error)
 	ListPullRequestComments(context.Context, Token, string, int) ([]Comment, error)
+	ListLabels(context.Context, Token, string) ([]Label, error)
+	UpdateIssueLabels(context.Context, Token, string, int, []string) ([]string, error)
 }
 
 type projectPayload struct {
@@ -131,6 +140,12 @@ type pullRequestPayload struct {
 	} `json:"author"`
 }
 
+type labelPayload struct {
+	Name        string `json:"name"`
+	Color       string `json:"color"`
+	Description string `json:"description"`
+}
+
 type commentPayload struct {
 	ID        json.RawMessage `json:"id"`
 	Body      string          `json:"body"`
@@ -175,7 +190,7 @@ func (c *client) AuthorizationURL(state, redirectURI string) string {
 	q := url.Values{"client_id": {c.clientID}, "redirect_uri": {redirectURI}, "state": {state}}
 	if c.name == "gitlab" {
 		q.Set("response_type", "code")
-		q.Set("scope", "read_user read_api read_repository")
+		q.Set("scope", "read_user api")
 	} else if c.name == "github" {
 		q.Set("scope", "repo read:user user:email")
 	} else {
@@ -526,6 +541,101 @@ func (c *client) fetchComments(ctx context.Context, token Token, endpoint string
 	return items, nil
 }
 
+func (c *client) ListLabels(ctx context.Context, token Token, path string) ([]Label, error) {
+	if !validProjectPath(path) {
+		return nil, ErrInvalid
+	}
+	const pageSize = 100
+	labels := make([]Label, 0)
+	seen := make(map[string]struct{})
+	for page := 1; page <= 100; page++ {
+		var endpoint string
+		switch c.name {
+		case "gitlab":
+			endpoint = fmt.Sprintf("/api/v4/projects/%s/labels?per_page=%d&page=%d", url.PathEscape(path), pageSize, page)
+		case "github", "gitee":
+			endpoint = fmt.Sprintf("/repos/%s/labels?per_page=%d&page=%d", escapePath(path), pageSize, page)
+		default:
+			return nil, ErrInvalid
+		}
+		var raw []labelPayload
+		if err := c.get(ctx, token, endpoint, &raw); err != nil {
+			return nil, err
+		}
+		for _, item := range raw {
+			name := strings.TrimSpace(item.Name)
+			if name == "" {
+				continue
+			}
+			if _, exists := seen[name]; exists {
+				continue
+			}
+			seen[name] = struct{}{}
+			labels = append(labels, Label{Name: name, Color: strings.TrimSpace(item.Color), Description: strings.TrimSpace(item.Description)})
+		}
+		if len(raw) < pageSize {
+			return labels, nil
+		}
+	}
+	return labels, nil
+}
+
+func (c *client) UpdateIssueLabels(ctx context.Context, token Token, path string, number int, labels []string) ([]string, error) {
+	if !validProjectPath(path) || number < 1 || !validLabelNames(labels) {
+		return nil, ErrInvalid
+	}
+	switch c.name {
+	case "github":
+		var raw []labelPayload
+		if err := c.request(ctx, token, http.MethodPut, fmt.Sprintf("/repos/%s/issues/%d/labels", escapePath(path), number), map[string]any{"labels": labels}, &raw); err != nil {
+			return nil, err
+		}
+		return labelNames(raw), nil
+	case "gitlab":
+		var raw issuePayload
+		if err := c.request(ctx, token, http.MethodPut, fmt.Sprintf("/api/v4/projects/%s/issues/%d", url.PathEscape(path), number), map[string]any{"labels": strings.Join(labels, ",")}, &raw); err != nil {
+			return nil, err
+		}
+		return parseLabels(raw.Labels), nil
+	case "gitee":
+		var raw issuePayload
+		if err := c.request(ctx, token, http.MethodPatch, fmt.Sprintf("/repos/%s/issues/%d", escapePath(path), number), map[string]any{"labels": strings.Join(labels, ",")}, &raw); err != nil {
+			return nil, err
+		}
+		return parseLabels(raw.Labels), nil
+	default:
+		return nil, ErrInvalid
+	}
+}
+
+func labelNames(items []labelPayload) []string {
+	names := make([]string, 0, len(items))
+	for _, item := range items {
+		if name := strings.TrimSpace(item.Name); name != "" {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
+func validLabelNames(labels []string) bool {
+	if len(labels) > 100 {
+		return false
+	}
+	seen := make(map[string]struct{}, len(labels))
+	for _, label := range labels {
+		label = strings.TrimSpace(label)
+		if label == "" {
+			return false
+		}
+		if _, exists := seen[label]; exists {
+			return false
+		}
+		seen[label] = struct{}{}
+	}
+	return true
+}
+
 func normalizeIssue(raw issuePayload) Issue {
 	if raw.Number == 0 {
 		raw.Number = raw.IID
@@ -677,6 +787,10 @@ func validProjectPath(path string) bool {
 	return true
 }
 func (c *client) get(ctx context.Context, token Token, path string, target any) error {
+	return c.request(ctx, token, http.MethodGet, path, nil, target)
+}
+
+func (c *client) request(ctx context.Context, token Token, method, path string, body any, target any) error {
 	base, err := url.Parse(c.baseURL)
 	validScheme := base != nil && (base.Scheme == "https" || (c.name == "gitlab" && base.Scheme == "http"))
 	if err != nil || !validScheme || base.Host == "" || base.User != nil || base.RawQuery != "" || base.Fragment != "" {
@@ -693,9 +807,20 @@ func (c *client) get(ctx context.Context, token Token, path string, target any) 
 		parsed.RawQuery = query.Encode()
 		endpoint = parsed.String()
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	var requestBody io.Reader
+	if body != nil {
+		encoded, marshalErr := json.Marshal(body)
+		if marshalErr != nil {
+			return ErrUnavailable
+		}
+		requestBody = bytes.NewReader(encoded)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, endpoint, requestBody)
 	if err != nil {
 		return ErrUnavailable
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
 	}
 	if c.name == "gitlab" || c.name == "github" {
 		req.Header.Set("Authorization", "Bearer "+token.AccessToken)
@@ -719,9 +844,17 @@ func (c *client) get(ctx context.Context, token Token, path string, target any) 
 		_, _ = io.Copy(io.Discard, resp.Body)
 		return ErrUnauthorized
 	}
+	if resp.StatusCode == http.StatusForbidden {
+		_, _ = io.Copy(io.Discard, resp.Body)
+		return ErrForbidden
+	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		_, _ = io.Copy(io.Discard, resp.Body)
 		return ErrUnavailable
+	}
+	if target == nil {
+		_, _ = io.Copy(io.Discard, resp.Body)
+		return nil
 	}
 	if err := json.NewDecoder(resp.Body).Decode(target); err != nil {
 		return ErrUnavailable

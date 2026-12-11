@@ -20,14 +20,22 @@ import { Button, Notice } from '../../../components/ui'
 import { stateLabel } from '../../repos/model'
 import {
   fetchIssuePlan,
+  fetchIssueLabels,
   fetchIssueSourceDetail,
   fetchWorkflowRepositories,
   refreshIssueState,
   saveIssuePlan,
+  updateIssueLabels,
 } from '../api'
+import { IssueLabelDialog } from '../components/IssueLabelDialog'
 import { WorkflowWaveColumn } from '../components/WorkflowWaveColumn'
 import { planStatusLabel } from '../model'
-import type { IssuePlan, Repository, WorkflowTask } from '../types'
+import type {
+  IssueLabelCatalog,
+  IssuePlan,
+  Repository,
+  WorkflowTask,
+} from '../types'
 import { moveTask, reindex, sortTasks } from '../workflowLayout'
 
 export function IssueDetailPage() {
@@ -45,6 +53,11 @@ export function IssueDetailPage() {
   const [sourceLoading, setSourceLoading] = useState(false)
   const [sourceError, setSourceError] = useState('')
   const [sourceDetail, setSourceDetail] = useState<SourceDetailData | null>(
+    null,
+  )
+  const [labelDialogOpen, setLabelDialogOpen] = useState(false)
+  const [labelLoading, setLabelLoading] = useState(false)
+  const [labelCatalog, setLabelCatalog] = useState<IssueLabelCatalog | null>(
     null,
   )
   const editable =
@@ -107,7 +120,7 @@ export function IssueDetailPage() {
       body: plan.description,
       state: plan.state || 'open',
       author: '',
-      labels: [],
+      labels: plan.labels ?? [],
       web_url: plan.web_url,
       created_at: '',
       updated_at: plan.updated_at,
@@ -125,6 +138,33 @@ export function IssueDetailPage() {
     } finally {
       setSourceLoading(false)
     }
+  }
+
+  async function openLabelDialog() {
+    if (!plan) return
+    setLabelLoading(true)
+    setError('')
+    try {
+      const catalog = await fetchIssueLabels(plan.id)
+      setLabelCatalog(catalog)
+      setLabelDialogOpen(true)
+    } catch (requestError) {
+      setError(
+        requestError instanceof Error
+          ? requestError.message
+          : '读取 Issue Labels 失败',
+      )
+    } finally {
+      setLabelLoading(false)
+    }
+  }
+
+  async function saveLabels(labels: string[]) {
+    if (!plan) return
+    const updated = await updateIssueLabels(plan.id, labels)
+    setPlan(updated)
+    setLabelDialogOpen(false)
+    setNotice('Issue Labels 已更新')
   }
 
   function updateTask(updated: WorkflowTask) {
@@ -280,6 +320,38 @@ export function IssueDetailPage() {
             </button>
           </div>
 
+          <section className="rounded-xl border border-neutral-200/80 bg-white px-4 py-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+                <span className="text-[12px] font-medium text-neutral-600">
+                  Labels
+                </span>
+                {(plan.labels ?? []).length ? (
+                  (plan.labels ?? []).map((label) => (
+                    <span
+                      key={label}
+                      className="rounded-full border border-neutral-200 bg-[#FAFAFA] px-2.5 py-1 text-[11.5px] text-neutral-700"
+                    >
+                      {label}
+                    </span>
+                  ))
+                ) : (
+                  <span className="text-[12px] text-neutral-400">
+                    暂无 Labels
+                  </span>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => void openLabelDialog()}
+                disabled={labelLoading}
+                className="shrink-0 text-[12px] font-medium text-neutral-700 underline decoration-neutral-300 underline-offset-2 hover:text-neutral-950 disabled:cursor-not-allowed disabled:text-neutral-400"
+              >
+                {labelLoading ? '读取中…' : '编辑 Labels'}
+              </button>
+            </div>
+          </section>
+
           {!editable ? (
             <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-[13px] text-amber-800">
               当前计划状态不可编辑，任务布局已锁定。
@@ -324,6 +396,15 @@ export function IssueDetailPage() {
             不会自动派发任务，也不会据此启动调度。
           </p>
         </>
+      ) : null}
+      {labelDialogOpen && labelCatalog ? (
+        <IssueLabelDialog
+          issueTitle={plan ? `#${plan.issue_iid} ${plan.title}` : '当前 Issue'}
+          selected={labelCatalog.selected}
+          available={labelCatalog.available}
+          onClose={() => setLabelDialogOpen(false)}
+          onSave={saveLabels}
+        />
       ) : null}
       <SourceDetailDrawer
         open={sourceDrawerOpen}

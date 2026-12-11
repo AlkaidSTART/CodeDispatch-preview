@@ -13,6 +13,7 @@ export interface Issue {
   state_reason?: string
   source_updated_at?: string
   source_synced_at?: string
+  labels: string[]
   status: string
 }
 
@@ -56,6 +57,7 @@ export interface IssuePlan {
   state_reason?: string
   source_updated_at?: string
   source_synced_at?: string
+  labels: string[]
   status: string
   workflow_revision: number
   updated_at: string
@@ -66,4 +68,15 @@ export interface IssueStateSyncResult {
   checked: number
   updated: number
   failed: number
+}
+
+export interface IssueLabelInfo {
+  name: string
+  color: string
+  description: string
+}
+
+export interface IssueLabelCatalog {
+  selected: string[]
+  available: IssueLabelInfo[]
 }

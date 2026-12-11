@@ -5,11 +5,18 @@ import {
   KanbanIcon,
   PulseIcon,
   SlidersHorizontalIcon,
+  SparkleIcon,
   TrayIcon,
 } from '@phosphor-icons/react'
 
 export type SidebarRoutePath =
-  '/inbox' | '/issues' | '/runs' | '/repos' | '/models' | '/settings'
+  | '/workbench'
+  | '/inbox'
+  | '/issues'
+  | '/runs'
+  | '/repos'
+  | '/models'
+  | '/settings'
 
 export interface NavItem {
   to: SidebarRoutePath
@@ -29,6 +36,12 @@ export const SIDEBAR_SECTIONS: NavSection[] = [
     id: 'workspace',
     title: '工作区',
     items: [
+      {
+        to: '/workbench',
+        label: 'AI 工作台',
+        description: '对话式任务发起与上下文协作入口',
+        icon: SparkleIcon,
+      },
       {
         to: '/inbox',
         label: '待办中心',

@@ -133,13 +133,17 @@ func (s *memoryStore) ImportedIssueNumbers(_ context.Context, ownerID, providerN
 	}
 	return numbers, nil
 }
-func (s *memoryStore) UpdateIssueSource(_ context.Context, ownerID, id, state, stateReason string, sourceUpdatedAt, syncedAt time.Time) (model.IssuePlan, error) {
+func (s *memoryStore) UpdateIssueSource(_ context.Context, ownerID, id, state, stateReason string, labels []string, sourceUpdatedAt, syncedAt time.Time) (model.IssuePlan, error) {
 	plan, ok := s.plans[id]
 	if !ok || plan.OwnerID != ownerID {
 		return model.IssuePlan{}, repository.ErrNotFound
 	}
 	plan.GitLabState = state
 	plan.StateReason = stateReason
+	plan.Labels = append([]string(nil), labels...)
+	if plan.Labels == nil {
+		plan.Labels = []string{}
+	}
 	if sourceUpdatedAt.IsZero() {
 		plan.SourceUpdatedAt = nil
 	} else {
@@ -904,5 +908,105 @@ func TestSyncStaleIssueSourceStatesKeepsPlanOnProviderFailure(t *testing.T) {
 	plan := store.plans["plan-failure"]
 	if plan.GitLabState != "open" || plan.Status != "PENDING_APPROVAL" {
 		t.Fatalf("failed sync changed plan=%+v", plan)
+	}
+}
+
+func TestGetRepositoryIssuePullAndSourceDetail(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/repos/team/web/issues/17":
+			_, _ = w.Write([]byte(`{"number":17,"title":"Fix checkout flow","body":"## Steps\n- reproduce","state":"open","html_url":"https://github.test/team/web/issues/17","labels":[{"name":"bug"}],"user":{"login":"alice"},"created_at":"2026-12-10T08:00:00Z","updated_at":"2026-12-11T08:00:00Z"}`))
+		case "/repos/team/web/issues/17/comments":
+			_, _ = w.Write([]byte(`[{"id":1,"body":"Investigating now","user":{"login":"bob"},"created_at":"2026-12-11T08:30:00Z","updated_at":"2026-12-11T08:30:00Z"}]`))
+		case "/repos/team/web/pulls/21":
+			_, _ = w.Write([]byte(`{"number":21,"title":"Add detail drawer","body":"Implements drawer","state":"open","draft":false,"html_url":"https://github.test/team/web/pull/21","labels":[{"name":"ui"}],"head":{"ref":"feat/drawer"},"base":{"ref":"main"},"user":{"login":"carol"},"created_at":"2026-12-11T08:00:00Z","updated_at":"2026-12-11T09:00:00Z"}`))
+		case "/repos/team/web/issues/21/comments":
+			_, _ = w.Write([]byte(`[{"id":2,"body":"LGTM","user":{"login":"alice"},"created_at":"2026-12-11T09:30:00Z"}]`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	app, store := configuredApp(t, "http://gitlab.test")
+	ctx := configuredProvider(t, app, store, "github", server.URL, server.Client())
+	store.repositories = append(store.repositories, model.Repository{ID: "repo-web", OwnerID: "user-1", Provider: "github", ProviderProjectID: "101", ProjectPath: "team/web", Kind: "business", Purposes: []string{"issue", "business"}, Name: "web"})
+	store.plans["plan-17"] = model.IssuePlan{ID: "plan-17", OwnerID: "user-1", Provider: "github", ProjectPath: "team/web", ProviderProjectID: "101", IssueIID: 17, Title: "Fix checkout flow", Description: "Cached body", GitLabState: "open", WebURL: "https://github.test/team/web/issues/17", Status: "DRAFT"}
+
+	issueDetail, err := app.GetRepositoryIssueDetail(ctx, "repo-web", 17)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !issueDetail.Imported || issueDetail.IssuePlanID != "plan-17" || len(issueDetail.Labels) != 1 || len(issueDetail.Comments) != 1 {
+		t.Fatalf("issueDetail=%+v", issueDetail)
+	}
+
+	prDetail, err := app.GetRepositoryPullRequestDetail(ctx, "repo-web", 21)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if prDetail.SourceBranch != "feat/drawer" || prDetail.TargetBranch != "main" || len(prDetail.Comments) != 1 {
+		t.Fatalf("prDetail=%+v", prDetail)
+	}
+
+	sourceDetail, err := app.GetIssueSourceDetail(ctx, "plan-17")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sourceDetail.LiveSyncFailed || sourceDetail.Body != "## Steps\n- reproduce" || len(sourceDetail.Comments) != 1 {
+		t.Fatalf("sourceDetail=%+v", sourceDetail)
+	}
+
+	store.plans["plan-offline"] = model.IssuePlan{ID: "plan-offline", OwnerID: "user-1", Provider: "github", ProjectPath: "team/web", ProviderProjectID: "101", IssueIID: 99, Title: "Offline issue", Description: "Local snapshot", GitLabState: "open", WebURL: "https://github.test/team/web/issues/99", Status: "DRAFT"}
+	fallback, err := app.GetIssueSourceDetail(ctx, "plan-offline")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !fallback.LiveSyncFailed || fallback.Body != "Local snapshot" {
+		t.Fatalf("fallback=%+v", fallback)
+	}
+}
+
+func TestIssueLabelsReadAndReplaceExistingRepositoryLabels(t *testing.T) {
+	updateCalls := 0
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/repos/team/tracker/labels":
+			_, _ = w.Write([]byte(`[{"name":"bug","color":"#ff0000","description":"Defect"},{"name":"frontend","color":"#00ff00","description":"Frontend"}]`))
+		case r.Method == http.MethodGet && r.URL.Path == "/repos/team/tracker/issues/5":
+			_, _ = w.Write([]byte(`{"number":5,"title":"Tracker issue","state":"open","html_url":"https://github.test/team/tracker/issues/5","labels":[{"name":"bug"}]}`))
+		case r.Method == http.MethodPut && r.URL.Path == "/repos/team/tracker/issues/5/labels":
+			updateCalls++
+			_, _ = w.Write([]byte(`[{"name":"frontend"}]`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	app, store := configuredApp(t, "http://gitlab.test")
+	ctx := configuredProvider(t, app, store, "github", server.URL, server.Client())
+	store.plans["plan-labels"] = model.IssuePlan{ID: "plan-labels", OwnerID: "user-1", Provider: "github", ProjectPath: "team/tracker", ProviderProjectID: "101", IssueIID: 5, Title: "Tracker issue", GitLabState: "open", Labels: []string{"bug"}, Status: "DRAFT"}
+
+	catalog, err := app.GetIssueLabels(ctx, "plan-labels")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(catalog.Selected) != 1 || catalog.Selected[0] != "bug" || len(catalog.Available) != 2 {
+		t.Fatalf("catalog=%+v", catalog)
+	}
+
+	updated, err := app.UpdateIssueLabels(ctx, "plan-labels", []string{"frontend"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(updated.Labels) != 1 || updated.Labels[0] != "frontend" || updateCalls != 1 {
+		t.Fatalf("updated plan=%+v calls=%d", updated, updateCalls)
+	}
+	if _, err := app.UpdateIssueLabels(ctx, "plan-labels", []string{"missing"}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("invalid label error=%v", err)
+	}
+	if updateCalls != 1 {
+		t.Fatalf("invalid label wrote to provider, calls=%d", updateCalls)
 	}
 }

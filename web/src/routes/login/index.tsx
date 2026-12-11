@@ -35,7 +35,7 @@ export function LoginPage() {
     setSubmitting(true)
     try {
       await authenticate(mode, username, password)
-      await navigate({ to: '/inbox' })
+      await navigate({ to: '/workbench' })
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : '认证失败')
     } finally {

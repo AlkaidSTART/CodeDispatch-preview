@@ -47,6 +47,7 @@ export interface RepositoryIssueCandidate {
   title: string
   state: string
   author: string
+  labels: string[]
   web_url: string
   updated_at: string
   imported: boolean

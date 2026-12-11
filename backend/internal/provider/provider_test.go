@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -171,7 +172,7 @@ func TestGitLabOAuthUsesBearerTokenAndReadScopes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if authURL.Query().Get("scope") != "read_user read_api read_repository" {
+	if authURL.Query().Get("scope") != "read_user api" {
 		t.Fatalf("scope=%q", authURL.Query().Get("scope"))
 	}
 	token, err := client.ExchangeCode(context.Background(), "one-time-code", "http://localhost:5173/api/v1/auth/gitlab/callback")
@@ -331,5 +332,141 @@ func TestProviderListsOpenIssuesAndPullRequests(t *testing.T) {
 				t.Fatal("expected no additional PR page")
 			}
 		})
+	}
+}
+
+func TestGetPullRequestAndCommentsAcrossProviders(t *testing.T) {
+	tests := []struct {
+		name        string
+		prPath      string
+		issueCmt    string
+		prCmt       string
+		prBody      string
+		commentBody string
+	}{
+		{
+			name:        "github",
+			prPath:      "/repos/team/repo/pulls/12",
+			issueCmt:    "/repos/team/repo/issues/9/comments",
+			prCmt:       "/repos/team/repo/issues/12/comments",
+			prBody:      `{"number":12,"title":"Add drawer","body":"PR **markdown**","state":"open","draft":true,"html_url":"https://github.test/team/repo/pull/12","labels":[{"name":"frontend"}],"head":{"ref":"feat/drawer"},"base":{"ref":"main"},"user":{"login":"bob"},"created_at":"2026-12-10T08:00:00Z","updated_at":"2026-12-11T09:00:00Z"}`,
+			commentBody: `[{"id":101,"body":"Looks good","user":{"login":"alice"},"created_at":"2026-12-11T09:10:00Z","updated_at":"2026-12-11T09:10:00Z"}]`,
+		},
+		{
+			name:        "gitlab",
+			prPath:      "/api/v4/projects/team%2Frepo/merge_requests/12",
+			issueCmt:    "/api/v4/projects/team%2Frepo/issues/9/notes",
+			prCmt:       "/api/v4/projects/team%2Frepo/merge_requests/12/notes",
+			prBody:      `{"iid":12,"title":"Add drawer","description":"MR body","state":"opened","draft":false,"work_in_progress":true,"web_url":"https://gitlab.test/team/repo/-/merge_requests/12","labels":["frontend"],"source_branch":"feat/drawer","target_branch":"main","author":{"username":"bob"},"created_at":"2026-12-10T08:00:00Z","updated_at":"2026-12-11T09:00:00Z"}`,
+			commentBody: `[{"id":1,"body":"assigned to @bob","system":true,"author":{"username":"system"},"created_at":"2026-12-11T09:05:00Z"},{"id":2,"body":"Looks good","system":false,"author":{"username":"alice"},"created_at":"2026-12-11T09:10:00Z"}]`,
+		},
+		{
+			name:        "gitee",
+			prPath:      "/repos/team/repo/pulls/12",
+			issueCmt:    "/repos/team/repo/issues/9/comments",
+			prCmt:       "/repos/team/repo/pulls/12/comments",
+			prBody:      `{"number":12,"title":"Add drawer","body":"Gitee PR","state":"open","draft":true,"html_url":"https://gitee.test/team/repo/pulls/12","labels":[{"name":"frontend"}],"head":{"ref":"feat/drawer"},"base":{"ref":"main"},"user":{"login":"bob"},"created_at":"2026-12-10T08:00:00Z","updated_at":"2026-12-11T09:00:00Z"}`,
+			commentBody: `[{"id":301,"body":"Looks good","user":{"login":"alice"},"created_at":"2026-12-11T09:10:00Z"}]`,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.EscapedPath() {
+				case test.prPath:
+					_, _ = w.Write([]byte(test.prBody))
+				case test.issueCmt, test.prCmt:
+					_, _ = w.Write([]byte(test.commentBody))
+				default:
+					t.Fatalf("unexpected path %s", r.URL.EscapedPath())
+				}
+			}))
+			defer server.Close()
+
+			client := NewTestClient(test.name, server.URL, "https://oauth.test", "id", "secret", server.Client())
+			pr, err := client.GetPullRequest(context.Background(), Token{AccessToken: "token"}, "team/repo", 12)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if pr.Number != 12 || pr.Body == "" || !pr.Draft || pr.SourceBranch != "feat/drawer" || pr.TargetBranch != "main" || len(pr.Labels) != 1 || pr.Labels[0] != "frontend" {
+				t.Fatalf("pr=%+v", pr)
+			}
+			issueComments, err := client.ListIssueComments(context.Background(), Token{AccessToken: "token"}, "team/repo", 9)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(issueComments) != 1 || issueComments[0].Author != "alice" || issueComments[0].Body != "Looks good" {
+				t.Fatalf("issueComments=%+v", issueComments)
+			}
+			prComments, err := client.ListPullRequestComments(context.Background(), Token{AccessToken: "token"}, "team/repo", 12)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(prComments) != 1 || prComments[0].Author != "alice" {
+				t.Fatalf("prComments=%+v", prComments)
+			}
+		})
+	}
+}
+
+func TestProviderListsAndUpdatesIssueLabels(t *testing.T) {
+	for _, test := range []struct {
+		name, labelPath, updatePath, method, expectedBody string
+	}{
+		{name: "github", labelPath: "/repos/team/repo/labels", updatePath: "/repos/team/repo/issues/17/labels", method: http.MethodPut, expectedBody: `{"labels":["bug","frontend"]}`},
+		{name: "gitlab", labelPath: "/api/v4/projects/team%2Frepo/labels", updatePath: "/api/v4/projects/team%2Frepo/issues/17", method: http.MethodPut, expectedBody: `{"labels":"bug,frontend"}`},
+		{name: "gitee", labelPath: "/repos/team/repo/labels", updatePath: "/repos/team/repo/issues/17", method: http.MethodPatch, expectedBody: `{"labels":"bug,frontend"}`},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				path := r.URL.EscapedPath()
+				switch {
+				case r.Method == http.MethodGet && path == test.labelPath:
+					_, _ = w.Write([]byte(`[{"name":"bug","color":"#ff0000","description":"Defect"},{"name":"frontend","color":"#00ff00","description":"Frontend"}]`))
+				case r.Method == test.method && path == test.updatePath:
+					body, _ := io.ReadAll(r.Body)
+					if strings.TrimSpace(string(body)) != test.expectedBody {
+						t.Errorf("body=%s, want %s", body, test.expectedBody)
+					}
+					if test.name == "github" {
+						_, _ = w.Write([]byte(`[{"name":"bug"},{"name":"frontend"}]`))
+					} else {
+						_, _ = w.Write([]byte(`{"labels":[{"name":"bug"},{"name":"frontend"}]}`))
+					}
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer server.Close()
+
+			client := NewTestClient(test.name, server.URL, "https://oauth.test", "id", "secret", server.Client())
+			labels, err := client.ListLabels(context.Background(), Token{AccessToken: "token"}, "team/repo")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(labels) != 2 || labels[0].Name != "bug" || labels[0].Color == "" || labels[0].Description == "" {
+				t.Fatalf("labels=%+v", labels)
+			}
+			updated, err := client.UpdateIssueLabels(context.Background(), Token{AccessToken: "token"}, "team/repo", 17, []string{"bug", "frontend"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(updated) != 2 || updated[0] != "bug" || updated[1] != "frontend" {
+				t.Fatalf("updated labels=%+v", updated)
+			}
+		})
+	}
+}
+
+func TestProviderLabelWriteMapsForbidden(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	defer server.Close()
+	client := NewTestClient("gitlab", server.URL, "https://oauth.test", "id", "secret", server.Client())
+	_, err := client.UpdateIssueLabels(context.Background(), Token{AccessToken: "token"}, "team/repo", 17, []string{"bug"})
+	if !errors.Is(err, ErrForbidden) {
+		t.Fatalf("error=%v, want ErrForbidden", err)
 	}
 }

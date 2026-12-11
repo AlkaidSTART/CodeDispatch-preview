@@ -70,7 +70,7 @@ func (s *testStore) ImportIssue(context.Context, model.IssuePlan) (model.IssuePl
 func (s *testStore) ImportedIssueNumbers(context.Context, string, string, string) ([]int, error) {
 	return []int{}, nil
 }
-func (s *testStore) UpdateIssueSource(context.Context, string, string, string, string, time.Time, time.Time) (model.IssuePlan, error) {
+func (s *testStore) UpdateIssueSource(context.Context, string, string, string, string, []string, time.Time, time.Time) (model.IssuePlan, error) {
 	return model.IssuePlan{}, service.ErrNotFound
 }
 func (s *testStore) ListIssuePlansForSourceSync(context.Context, string, time.Time, int) ([]model.IssuePlan, error) {
@@ -201,6 +201,9 @@ func TestIssueAndRepositoryInputErrors(t *testing.T) {
 		{http.MethodGet, "/api/v1/issues/101", "", http.StatusNotFound},
 		{http.MethodPost, "/api/v1/issues/refresh-state?limit=101", "", http.StatusBadRequest},
 		{http.MethodPost, "/api/v1/issues/missing/refresh-state", "", http.StatusNotFound},
+		{http.MethodGet, "/api/v1/issues/missing/labels", "", http.StatusNotFound},
+		{http.MethodPut, "/api/v1/issues/missing/labels", `{}`, http.StatusBadRequest},
+		{http.MethodPut, "/api/v1/issues/missing/labels", `{"labels":[]}`, http.StatusNotFound},
 		{http.MethodPut, "/api/v1/issues/101/plan", `{"subtasks":[]}`, http.StatusBadRequest},
 		{http.MethodPut, "/api/v1/issues/101/plan", `{"expected_revision":0,"subtasks":[]}`, http.StatusNotFound},
 		{http.MethodPut, "/api/v1/issues/101/plan", `{"expected_revision":0,"subtasks":[{"title":"Task","execution_wave":0,"sort_order":0}]}`, http.StatusBadRequest},

@@ -21,25 +21,27 @@ beforeEach(() => {
   useUiStore.getState().reset()
 })
 
-test('redirects / to /inbox and renders all 5 sidebar navigation items', async () => {
+test('redirects / to /workbench and renders all sidebar navigation items', async () => {
   renderAtPath('/')
 
   expect(
-    await screen.findByRole('heading', { name: '待办中心' }),
+    await screen.findByRole('heading', { name: 'AI 工作台' }),
   ).toBeInTheDocument()
 
   const nav = screen.getByRole('navigation', { name: '主导航' })
   for (const label of [
+    'AI 工作台',
     '待办中心',
     '任务编排',
     '执行监控',
     '业务仓库',
+    '模型网关',
     '系统设置',
   ]) {
     expect(within(nav).getByRole('link', { name: label })).toBeInTheDocument()
   }
 
-  expect(within(nav).getByRole('link', { name: '待办中心' })).toHaveAttribute(
+  expect(within(nav).getByRole('link', { name: 'AI 工作台' })).toHaveAttribute(
     'aria-current',
     'page',
   )
@@ -82,6 +84,25 @@ test('opens issue detail route while keeping 任务编排 active in sidebar', as
     .spyOn(globalThis, 'fetch')
     .mockImplementation(async (input) => {
       const url = String(input)
+      if (url.endsWith('/issues/101/refresh-state')) {
+        return Response.json({
+          code: 0,
+          message: 'ok',
+          data: {
+            id: 'plan-101',
+            provider: 'gitlab',
+            project_path: 'group/issues',
+            issue_iid: 101,
+            title: 'Improve customer portal',
+            description: '',
+            web_url: '',
+            state: 'open',
+            status: 'DRAFT',
+            workflow_revision: 0,
+            subtasks: [],
+          },
+        })
+      }
       if (url.endsWith('/issues/101')) {
         return Response.json({
           code: 0,
@@ -94,6 +115,7 @@ test('opens issue detail route while keeping 任务编排 active in sidebar', as
             title: 'Improve customer portal',
             description: '',
             web_url: '',
+            state: 'open',
             status: 'DRAFT',
             workflow_revision: 0,
             subtasks: [],
@@ -207,6 +229,26 @@ test('logs in with a local username and password', async () => {
           data: { id: 'user-1', username: 'alice' },
         })
       }
+      if (url.endsWith('/llm/config')) {
+        return Response.json({
+          code: 0,
+          message: 'ok',
+          data: {
+            configured: false,
+            source: 'none',
+            base_url: '',
+            has_api_key: false,
+            available_models: [],
+            default_model: '',
+            split_model: '',
+            coding_model: '',
+            review_model: '',
+          },
+        })
+      }
+      if (url.endsWith('/repos') || url.endsWith('/issues')) {
+        return Response.json({ code: 0, message: 'ok', data: { items: [] } })
+      }
       throw new Error(`Unexpected request: ${url}`)
     })
 
@@ -218,7 +260,7 @@ test('logs in with a local username and password', async () => {
     await user.click(within(form).getByRole('button', { name: '登录' }))
 
     expect(
-      await screen.findByRole('heading', { name: '待办中心' }),
+      await screen.findByRole('heading', { name: 'AI 工作台' }),
     ).toBeInTheDocument()
     expect(submitted).toEqual({
       username: 'alice',
@@ -303,6 +345,7 @@ test('loads a workflow plan and lets the user add and save a subtask', async () 
     title: 'Improve customer portal',
     description: 'Split this work into repository tasks.',
     web_url: 'https://gitlab.example/group/issues/-/issues/101',
+    state: 'open',
     status: 'DRAFT',
     workflow_revision: 0,
     updated_at: '2026-12-10T00:00:00Z',
@@ -322,6 +365,9 @@ test('loads a workflow plan and lets the user add and save a subtask', async () 
     .spyOn(globalThis, 'fetch')
     .mockImplementation(async (input, init) => {
       const url = String(input)
+      if (url.endsWith('/issues/101/refresh-state')) {
+        return Response.json({ code: 0, message: 'ok', data: plan })
+      }
       if (url.endsWith('/issues/101')) {
         return Response.json({ code: 0, message: 'ok', data: plan })
       }

@@ -17,6 +17,7 @@ import { ReposPage } from './routes/repos'
 import { RepositoryDetailPage } from './routes/repos/$repoId'
 import { RunsPage } from './routes/runs'
 import { SettingsPage } from './routes/settings'
+import { WorkbenchPage } from './routes/workbench'
 
 interface RouterContext {
   authCheck: () => Promise<boolean>
@@ -30,7 +31,7 @@ const indexRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/',
   beforeLoad: () => {
-    throw redirect({ to: '/inbox' })
+    throw redirect({ to: '/workbench' })
   },
 })
 
@@ -52,6 +53,12 @@ const appLayoutRoute = createRoute({
     }
   },
   component: AppShell,
+})
+
+const workbenchRoute = createRoute({
+  getParentRoute: () => appLayoutRoute,
+  path: '/workbench',
+  component: WorkbenchPage,
 })
 
 const inboxRoute = createRoute({
@@ -106,6 +113,7 @@ const routeTree = rootRoute.addChildren([
   indexRoute,
   loginRoute,
   appLayoutRoute.addChildren([
+    workbenchRoute,
     inboxRoute,
     issuesRoute,
     issueDetailRoute,

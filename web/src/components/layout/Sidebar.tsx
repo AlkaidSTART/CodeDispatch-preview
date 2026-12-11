@@ -72,7 +72,7 @@ function SidebarContent({
           }`}
         >
           <Link
-            to="/inbox"
+            to="/workbench"
             onClick={onNavigate}
             className="group flex min-w-0 items-center gap-2.5 rounded-lg px-1.5 py-1 text-neutral-950 transition-all duration-150 ease-out hover:bg-neutral-200/60 hover:ring-1 hover:ring-neutral-300/50 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-400/70"
           >

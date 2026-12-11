@@ -54,6 +54,17 @@ Optional `provider=gitlab|github|gitee` filters Issue sources before pagination.
 
 `status` is optional and accepts `DRAFT`, `PENDING_APPROVAL`, `RUNNING`, `PARTIAL_MERGED`, `COMPLETED`, or `CANCELLED`. `limit` defaults to 50 and is limited to 1–100. `offset` defaults to 0. The response contains `items`, `limit`, and `offset`; every item includes source `provider`, project path, provider project ID, and imported Issue metadata.
 
+Issue data contains two independent states:
+
+- `state` is the source-of-truth Issue state read from GitLab, GitHub, or Gitee.
+- `status` is the CodeDispatch plan status and is never changed automatically by source-state synchronization.
+
+Imported Issues also expose `state_reason`, `source_updated_at`, and `source_synced_at`. Stale source data is refreshed when the Issues page or an Issue detail page is opened, and the backend polls non-final imported Issues approximately every 10 minutes. Source-state changes are informational only.
+
+`POST /api/v1/issues/refresh-state?limit=50` refreshes stale source states for the signed-in user's non-final plans and returns `checked`, `updated`, and `failed` counts. Individual provider failures do not roll back successful updates.
+
+`POST /api/v1/issues/{issueId}/refresh-state` refreshes one owned Issue from its provider and returns the updated plan. Provider authorization and availability errors follow the normal API error mapping.
+
 `GET /api/v1/issues/{issueId}` accepts the plan UUID. Use the returned plan ID for detail and draft-save calls so identical Issue numbers or project paths on different providers cannot be confused. Lookups are restricted to the signed-in user's plans.
 
 `POST /api/v1/issues/import`

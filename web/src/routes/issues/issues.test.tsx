@@ -182,3 +182,49 @@ test('truncates long paths/titles with tooltips and constrains modal height', as
   const dialog = screen.getByRole('dialog')
   expect(dialog).toHaveClass('max-h-[calc(100vh-2rem)]', 'overflow-y-auto')
 })
+
+test('reloads Issues once when page-open source-state refresh changes a record', async () => {
+  let issueLoads = 0
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+    const url = String(input)
+    if (url.includes('/issues/refresh-state') && init?.method === 'POST') {
+      return Response.json({
+        code: 0,
+        data: { checked: 1, updated: 1, failed: 0 },
+      })
+    }
+    if (url.endsWith('/issues')) {
+      issueLoads += 1
+      return Response.json({
+        code: 0,
+        data: {
+          items: [
+            {
+              id: 'issue-state',
+              provider: 'github',
+              project_path: 'team/issues',
+              issue_iid: 8,
+              title: 'Source state refresh',
+              web_url: 'https://github.test/team/issues/issues/8',
+              state: issueLoads === 1 ? 'open' : 'closed',
+              status: 'DRAFT',
+            },
+          ],
+        },
+      })
+    }
+    if (url.endsWith('/repos')) {
+      return Response.json({ code: 0, data: { items: [] } })
+    }
+    if (url.endsWith('/settings')) {
+      return Response.json({ code: 0, data: { providers } })
+    }
+    throw new Error(`Unexpected request: ${url}`)
+  })
+
+  renderAtPath('/issues')
+
+  expect(await screen.findByText('Issue：已关闭')).toBeInTheDocument()
+  expect(screen.getByText('来源状态已同步：更新 1 个')).toBeInTheDocument()
+  expect(issueLoads).toBe(2)
+})

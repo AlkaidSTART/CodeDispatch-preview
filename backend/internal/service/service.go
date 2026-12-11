@@ -35,7 +35,7 @@ type Store interface {
 	GetIssuePlan(context.Context, string, string) (model.IssuePlan, error)
 	ImportIssue(context.Context, model.IssuePlan) (model.IssuePlan, bool, error)
 	ImportedIssueNumbers(context.Context, string, string, string) ([]int, error)
-	UpdateIssueSource(context.Context, string, string, string, string, time.Time, time.Time) (model.IssuePlan, error)
+	UpdateIssueSource(context.Context, string, string, string, string, []string, time.Time, time.Time) (model.IssuePlan, error)
 	ListIssuePlansForSourceSync(context.Context, string, time.Time, int) ([]model.IssuePlan, error)
 	SaveWorkflowLayout(context.Context, string, string, int, []model.Subtask) (model.IssuePlan, error)
 	InboxSummary(context.Context, string) (model.InboxSummary, error)
@@ -208,7 +208,7 @@ func (a *App) ListRepositoryIssues(ctx context.Context, repositoryID string, pag
 	items := make([]model.RepositoryIssueCandidate, 0, len(issues))
 	for _, issue := range issues {
 		_, alreadyImported := imported[issue.Number]
-		items = append(items, model.RepositoryIssueCandidate{Number: issue.Number, Title: issue.Title, State: issue.State, Author: issue.Author, WebURL: issue.WebURL, UpdatedAt: issue.UpdatedAt, Imported: alreadyImported})
+		items = append(items, model.RepositoryIssueCandidate{Number: issue.Number, Title: issue.Title, State: issue.State, Author: issue.Author, Labels: nonNilStrings(issue.Labels), WebURL: issue.WebURL, UpdatedAt: issue.UpdatedAt, Imported: alreadyImported})
 	}
 	return model.RepositoryIssuePage{Items: items, Page: page, PerPage: perPage, HasMore: hasMore}, nil
 }
@@ -481,7 +481,7 @@ func (a *App) ImportRepositoryIssues(ctx context.Context, repositoryID string, i
 		if number < 1 {
 			number = numbers[index]
 		}
-		item, created, importErr := a.store.ImportIssue(ctx, model.IssuePlan{ID: uuid.NewString(), OwnerID: auth.UserID(ctx), Provider: repo.Provider, ProjectPath: repo.ProjectPath, ProviderProjectID: repo.ProviderProjectID, IssueIID: number, Title: issue.Title, Description: issue.Body, GitLabState: issue.State, StateReason: issue.StateReason, SourceUpdatedAt: sourceUpdatedAt(issue), SourceSyncedAt: sourceSyncedNow(), WebURL: issue.WebURL, Status: "DRAFT"})
+		item, created, importErr := a.store.ImportIssue(ctx, model.IssuePlan{ID: uuid.NewString(), OwnerID: auth.UserID(ctx), Provider: repo.Provider, ProjectPath: repo.ProjectPath, ProviderProjectID: repo.ProviderProjectID, IssueIID: number, Title: issue.Title, Description: issue.Body, GitLabState: issue.State, Labels: nonNilStrings(issue.Labels), StateReason: issue.StateReason, SourceUpdatedAt: sourceUpdatedAt(issue), SourceSyncedAt: sourceSyncedNow(), WebURL: issue.WebURL, Status: "DRAFT"})
 		if importErr != nil {
 			return model.IssueBatchResult{}, importErr
 		}
@@ -715,7 +715,7 @@ func (a *App) ImportProviderIssue(ctx context.Context, providerName, projectPath
 	if err != nil {
 		return model.IssuePlan{}, false, err
 	}
-	return a.store.ImportIssue(ctx, model.IssuePlan{ID: uuid.NewString(), OwnerID: auth.UserID(ctx), Provider: providerName, ProjectPath: issueRepo.ProjectPath, ProviderProjectID: issueRepo.ProviderProjectID, IssueIID: issue.Number, Title: issue.Title, Description: issue.Body, GitLabState: issue.State, StateReason: issue.StateReason, SourceUpdatedAt: sourceUpdatedAt(issue), SourceSyncedAt: sourceSyncedNow(), WebURL: issue.WebURL, Status: "DRAFT"})
+	return a.store.ImportIssue(ctx, model.IssuePlan{ID: uuid.NewString(), OwnerID: auth.UserID(ctx), Provider: providerName, ProjectPath: issueRepo.ProjectPath, ProviderProjectID: issueRepo.ProviderProjectID, IssueIID: issue.Number, Title: issue.Title, Description: issue.Body, GitLabState: issue.State, Labels: nonNilStrings(issue.Labels), StateReason: issue.StateReason, SourceUpdatedAt: sourceUpdatedAt(issue), SourceSyncedAt: sourceSyncedNow(), WebURL: issue.WebURL, Status: "DRAFT"})
 }
 
 func (a *App) accessToken(ctx context.Context, providerName string) (provider.Token, error) {
@@ -739,7 +739,7 @@ func (a *App) withProviderTokenForUser(ctx context.Context, userID, providerName
 		return err
 	}
 	err = call(token)
-	if !errors.Is(err, provider.ErrUnauthorized) {
+	if !errors.Is(err, provider.ErrUnauthorized) && !errors.Is(err, provider.ErrForbidden) {
 		return err
 	}
 	if a.auth == nil {
@@ -750,7 +750,7 @@ func (a *App) withProviderTokenForUser(ctx context.Context, userID, providerName
 		return err
 	}
 	err = call(token)
-	if errors.Is(err, provider.ErrUnauthorized) {
+	if errors.Is(err, provider.ErrUnauthorized) || errors.Is(err, provider.ErrForbidden) {
 		return auth.ErrReauthorizationRequired
 	}
 	return err
@@ -845,6 +845,113 @@ func (a *App) RefreshIssueSourceState(ctx context.Context, id string) (model.Iss
 	return updated, err
 }
 
+func (a *App) GetIssueLabels(ctx context.Context, issueID string) (model.IssueLabelCatalog, error) {
+	plan, err := a.GetIssuePlan(ctx, issueID)
+	if err != nil {
+		return model.IssueLabelCatalog{}, err
+	}
+	client, err := a.providerClient(plan.Provider)
+	if err != nil {
+		return model.IssueLabelCatalog{}, err
+	}
+	var available []provider.Label
+	var issue provider.Issue
+	err = a.withProviderToken(ctx, plan.Provider, func(token provider.Token) error {
+		var callErr error
+		available, callErr = client.ListLabels(ctx, token, plan.ProjectPath)
+		if callErr != nil {
+			return callErr
+		}
+		issue, callErr = client.GetIssue(ctx, token, plan.ProjectPath, plan.IssueIID)
+		return callErr
+	})
+	if errors.Is(err, provider.ErrNotFound) {
+		return model.IssueLabelCatalog{}, ErrNotFound
+	}
+	if err != nil {
+		return model.IssueLabelCatalog{}, err
+	}
+	selected := nonNilStrings(issue.Labels)
+	seen := make(map[string]struct{}, len(available))
+	catalog := make([]model.IssueLabelInfo, 0, len(available)+len(selected))
+	for _, label := range available {
+		name := strings.TrimSpace(label.Name)
+		if name == "" {
+			continue
+		}
+		seen[name] = struct{}{}
+		catalog = append(catalog, model.IssueLabelInfo{Name: name, Color: label.Color, Description: label.Description})
+	}
+	for _, name := range selected {
+		if _, exists := seen[name]; exists {
+			continue
+		}
+		catalog = append(catalog, model.IssueLabelInfo{Name: name})
+	}
+	return model.IssueLabelCatalog{Selected: selected, Available: catalog}, nil
+}
+
+func (a *App) UpdateIssueLabels(ctx context.Context, issueID string, labels []string) (model.IssuePlan, error) {
+	selected, err := normalizeLabelSelection(labels)
+	if err != nil {
+		return model.IssuePlan{}, err
+	}
+	plan, err := a.GetIssuePlan(ctx, issueID)
+	if err != nil {
+		return model.IssuePlan{}, err
+	}
+	client, err := a.providerClient(plan.Provider)
+	if err != nil {
+		return model.IssuePlan{}, err
+	}
+	var updatedLabels []string
+	err = a.withProviderToken(ctx, plan.Provider, func(token provider.Token) error {
+		available, callErr := client.ListLabels(ctx, token, plan.ProjectPath)
+		if callErr != nil {
+			return callErr
+		}
+		availableNames := make(map[string]struct{}, len(available))
+		for _, label := range available {
+			availableNames[strings.TrimSpace(label.Name)] = struct{}{}
+		}
+		for _, label := range selected {
+			if _, exists := availableNames[label]; !exists {
+				return ErrInvalid
+			}
+		}
+		updatedLabels, callErr = client.UpdateIssueLabels(ctx, token, plan.ProjectPath, plan.IssueIID, selected)
+		return callErr
+	})
+	if errors.Is(err, provider.ErrNotFound) {
+		return model.IssuePlan{}, ErrNotFound
+	}
+	if err != nil {
+		return model.IssuePlan{}, err
+	}
+	updated, err := a.store.UpdateIssueSource(ctx, plan.OwnerID, plan.ID, plan.GitLabState, plan.StateReason, nonNilStrings(updatedLabels), timeValue(plan.SourceUpdatedAt), time.Now().UTC())
+	return updated, err
+}
+
+func normalizeLabelSelection(labels []string) ([]string, error) {
+	if len(labels) > 100 {
+		return nil, ErrInvalid
+	}
+	seen := make(map[string]struct{}, len(labels))
+	result := make([]string, 0, len(labels))
+	for _, label := range labels {
+		label = strings.TrimSpace(label)
+		if label == "" {
+			return nil, ErrInvalid
+		}
+		if _, exists := seen[label]; exists {
+			return nil, ErrInvalid
+		}
+		seen[label] = struct{}{}
+		result = append(result, label)
+	}
+	return result, nil
+}
+
 func (a *App) syncIssueSourceStates(ctx context.Context, ownerID string, limit int) (model.IssueStateSyncResult, error) {
 	plans, err := a.store.ListIssuePlansForSourceSync(ctx, ownerID, time.Now().UTC().Add(-issueSourceStaleAfter), limit)
 	if err != nil {
@@ -889,8 +996,8 @@ func (a *App) syncIssueSourceState(ctx context.Context, plan model.IssuePlan) (m
 	if sourceUpdated == nil {
 		sourceUpdated = plan.SourceUpdatedAt
 	}
-	changed := plan.GitLabState != issue.State || plan.StateReason != issue.StateReason || !sameTime(plan.SourceUpdatedAt, sourceUpdated)
-	updated, err := a.store.UpdateIssueSource(ctx, plan.OwnerID, plan.ID, issue.State, issue.StateReason, timeValue(sourceUpdated), time.Now().UTC())
+	changed := plan.GitLabState != issue.State || plan.StateReason != issue.StateReason || !sameStrings(plan.Labels, issue.Labels) || !sameTime(plan.SourceUpdatedAt, sourceUpdated)
+	updated, err := a.store.UpdateIssueSource(ctx, plan.OwnerID, plan.ID, issue.State, issue.StateReason, nonNilStrings(issue.Labels), timeValue(sourceUpdated), time.Now().UTC())
 	return updated, changed, err
 }
 
@@ -919,6 +1026,18 @@ func sameTime(left, right *time.Time) bool {
 		return left == nil && right == nil
 	}
 	return left.Equal(*right)
+}
+
+func sameStrings(left, right []string) bool {
+	if len(left) != len(right) {
+		return false
+	}
+	for index := range left {
+		if left[index] != right[index] {
+			return false
+		}
+	}
+	return true
 }
 
 func (a *App) SaveWorkflowLayout(ctx context.Context, id string, expectedRevision int, tasks []model.Subtask) (model.IssuePlan, error) {

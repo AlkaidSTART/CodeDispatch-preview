@@ -173,6 +173,12 @@ func (p fixedProvider) ListIssues(context.Context, provider.Token, string, int, 
 func (p fixedProvider) ListPullRequests(context.Context, provider.Token, string, int, int) ([]provider.PullRequest, bool, error) {
 	return nil, false, provider.ErrUnavailable
 }
+func (p fixedProvider) ListLabels(context.Context, provider.Token, string) ([]provider.Label, error) {
+	return nil, provider.ErrUnavailable
+}
+func (p fixedProvider) UpdateIssueLabels(context.Context, provider.Token, string, int, []string) ([]string, error) {
+	return nil, provider.ErrUnavailable
+}
 func (p fixedProvider) GetPullRequest(context.Context, provider.Token, string, int) (provider.PullRequest, error) {
 	return provider.PullRequest{}, provider.ErrUnavailable
 }

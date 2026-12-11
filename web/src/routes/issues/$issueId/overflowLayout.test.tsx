@@ -11,6 +11,38 @@ test('constrains wave columns and select width against horizontal overflow', asy
 
   vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
     const url = String(input)
+    if (url.endsWith('/issues/202/refresh-state')) {
+      return Response.json({
+        code: 0,
+        message: 'ok',
+        data: {
+          id: 'plan-202',
+          provider: 'gitlab',
+          project_path: 'org/deep/nested/project',
+          issue_iid: 202,
+          title: 'Prevent grid column overflow',
+          description: longDesc,
+          web_url:
+            'https://gitlab.example/org/deep/nested/project/-/issues/202',
+          state: 'open',
+          status: 'DRAFT',
+          workflow_revision: 1,
+          updated_at: '2026-12-10T00:00:00Z',
+          subtasks: [
+            {
+              id: 'task-1',
+              title: 'Fix wave column',
+              prompt: 'Check CSS grid min-width',
+              repository_id: 'repo-1',
+              repository_name: 'Portal',
+              execution_wave: 1,
+              sort_order: 0,
+              status: 'QUEUED',
+            },
+          ],
+        },
+      })
+    }
     if (url.endsWith('/issues/202')) {
       return Response.json({
         code: 0,
@@ -24,6 +56,7 @@ test('constrains wave columns and select width against horizontal overflow', asy
           description: longDesc,
           web_url:
             'https://gitlab.example/org/deep/nested/project/-/issues/202',
+          state: 'open',
           status: 'DRAFT',
           workflow_revision: 1,
           updated_at: '2026-12-10T00:00:00Z',
