@@ -92,13 +92,21 @@ func (p *Postgres) ListCredentials(ctx context.Context, userID string) ([]auth.C
 	return items, rows.Err()
 }
 
-func (p *Postgres) GetCredential(ctx context.Context, userID, providerName string) ([]byte, error) {
-	var token []byte
-	err := p.db.QueryRowContext(ctx, `SELECT access_token FROM provider_credentials WHERE user_id=$1 AND provider=$2`, userID, providerName).Scan(&token)
+func (p *Postgres) GetCredential(ctx context.Context, userID, providerName string) (auth.StoredCredential, error) {
+	var credential auth.StoredCredential
+	var expires sql.NullTime
+	err := p.db.QueryRowContext(ctx, `SELECT provider_user_id,account_name,access_token,refresh_token,expires_at FROM provider_credentials WHERE user_id=$1 AND provider=$2`, userID, providerName).Scan(&credential.ProviderUserID, &credential.Account, &credential.AccessToken, &credential.RefreshToken, &expires)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, auth.ErrNotConfigured
+		return auth.StoredCredential{}, auth.ErrNotConfigured
 	}
-	return token, err
+	if err != nil {
+		return auth.StoredCredential{}, err
+	}
+	if expires.Valid {
+		value := expires.Time
+		credential.ExpiresAt = &value
+	}
+	return credential, nil
 }
 
 func (p *Postgres) DisconnectProvider(ctx context.Context, userID, providerName string) error {

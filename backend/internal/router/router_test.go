@@ -106,8 +106,8 @@ func (s *testStore) UserBySession(context.Context, string) (auth.User, error) {
 }
 func (s *testStore) DeleteSession(context.Context, string) error              { return nil }
 func (s *testStore) DisconnectProvider(context.Context, string, string) error { return nil }
-func (s *testStore) GetCredential(context.Context, string, string) ([]byte, error) {
-	return nil, auth.ErrNotConfigured
+func (s *testStore) GetCredential(context.Context, string, string) (auth.StoredCredential, error) {
+	return auth.StoredCredential{}, auth.ErrNotConfigured
 }
 func (s *testStore) DeleteRepository(context.Context, string, string) error { return nil }
 func (s *testStore) InboxSummary(context.Context, string) (model.InboxSummary, error) {

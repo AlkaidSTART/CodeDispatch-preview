@@ -15,7 +15,7 @@ type memoryStore struct {
 		provider, purpose, user string
 		expires                 time.Time
 	}
-	credentials map[string][]byte
+	credentials map[string]StoredCredential
 	users       map[string]User
 	usernames   map[string]string
 	passwords   map[string]string
@@ -28,7 +28,7 @@ func newMemoryStore() *memoryStore {
 			provider, purpose, user string
 			expires                 time.Time
 		}{},
-		credentials: map[string][]byte{},
+		credentials: map[string]StoredCredential{},
 		users:       map[string]User{},
 		usernames:   map[string]string{},
 		passwords:   map[string]string{},
@@ -75,8 +75,14 @@ func (s *memoryStore) UserCredentialsByUsername(_ context.Context, username stri
 	return s.users[id], s.passwords[id], nil
 }
 
-func (s *memoryStore) SaveCredential(_ context.Context, user, p string, _ provider.Identity, access, _ []byte, _ *time.Time) error {
-	s.credentials[user+":"+p] = append([]byte(nil), access...)
+func (s *memoryStore) SaveCredential(_ context.Context, user, p string, identity provider.Identity, access, refresh []byte, expires *time.Time) error {
+	s.credentials[user+":"+p] = StoredCredential{
+		ProviderUserID: identity.ID,
+		Account:        identity.Username,
+		AccessToken:    append([]byte(nil), access...),
+		RefreshToken:   append([]byte(nil), refresh...),
+		ExpiresAt:      expires,
+	}
 	return nil
 }
 
@@ -100,11 +106,13 @@ func (s *memoryStore) DeleteSession(_ context.Context, key string) error {
 
 func (s *memoryStore) ListCredentials(context.Context, string) ([]Credential, error) { return nil, nil }
 
-func (s *memoryStore) GetCredential(_ context.Context, user, p string) ([]byte, error) {
+func (s *memoryStore) GetCredential(_ context.Context, user, p string) (StoredCredential, error) {
 	item, ok := s.credentials[user+":"+p]
 	if !ok {
-		return nil, ErrNotConfigured
+		return StoredCredential{}, ErrNotConfigured
 	}
+	item.AccessToken = append([]byte(nil), item.AccessToken...)
+	item.RefreshToken = append([]byte(nil), item.RefreshToken...)
 	return item, nil
 }
 
@@ -120,6 +128,22 @@ type fixedProvider struct {
 	configured bool
 }
 
+type refreshingProvider struct {
+	fixedProvider
+	expectedRefresh string
+	result          provider.Token
+	err             error
+	calls           int
+}
+
+func (p *refreshingProvider) RefreshToken(_ context.Context, refreshToken string) (provider.Token, error) {
+	p.calls++
+	if refreshToken != p.expectedRefresh {
+		return provider.Token{}, provider.ErrUnauthorized
+	}
+	return p.result, p.err
+}
+
 func (p fixedProvider) Name() string     { return p.name }
 func (p fixedProvider) Configured() bool { return p.configured }
 func (p fixedProvider) AuthorizationURL(state, redirect string) string {
@@ -127,6 +151,9 @@ func (p fixedProvider) AuthorizationURL(state, redirect string) string {
 }
 func (p fixedProvider) ExchangeCode(context.Context, string, string) (provider.Token, error) {
 	return provider.Token{AccessToken: "oauth-access"}, nil
+}
+func (p fixedProvider) RefreshToken(context.Context, string) (provider.Token, error) {
+	return provider.Token{}, provider.ErrUnauthorized
 }
 func (p fixedProvider) CurrentUser(context.Context, provider.Token) (provider.Identity, error) {
 	return provider.Identity{ID: "42", Username: "tester"}, nil
@@ -261,6 +288,81 @@ func TestEncryptionKeyRequiresThirtyTwoBytes(t *testing.T) {
 	}
 }
 
+func TestAccessTokenRefreshesExpiredGitHubCredentialAndPersistsRotation(t *testing.T) {
+	store := newMemoryStore()
+	refresher := &refreshingProvider{
+		fixedProvider:   fixedProvider{name: "github", configured: true},
+		expectedRefresh: "refresh-old",
+		result: provider.Token{
+			AccessToken:  "access-new",
+			RefreshToken: "refresh-new",
+			ExpiresAt:    func() *time.Time { value := time.Now().Add(8 * time.Hour); return &value }(),
+		},
+	}
+	service, err := New(store, []provider.Client{refresher}, []byte("01234567890123456789012345678901"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	access, err := service.encrypt([]byte("access-old"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	refresh, err := service.encrypt([]byte("refresh-old"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	expired := time.Now().Add(-time.Minute)
+	store.credentials["local-user:github"] = StoredCredential{
+		ProviderUserID: "42",
+		Account:        "tester",
+		AccessToken:    access,
+		RefreshToken:   refresh,
+		ExpiresAt:      &expired,
+	}
+
+	token, err := service.AccessToken(context.Background(), "local-user", "github")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if refresher.calls != 1 || token.AccessToken != "access-new" || token.RefreshToken != "refresh-new" {
+		t.Fatalf("calls=%d token=%+v", refresher.calls, token)
+	}
+	stored := store.credentials["local-user:github"]
+	if stored.ExpiresAt == nil || !stored.ExpiresAt.After(time.Now().Add(7*time.Hour)) {
+		t.Fatalf("stored expiry=%v", stored.ExpiresAt)
+	}
+	plainAccess, err := Decrypt(stored.AccessToken, []byte("01234567890123456789012345678901"))
+	if err != nil || string(plainAccess) != "access-new" {
+		t.Fatalf("stored access=(%q,%v)", plainAccess, err)
+	}
+	plainRefresh, err := Decrypt(stored.RefreshToken, []byte("01234567890123456789012345678901"))
+	if err != nil || string(plainRefresh) != "refresh-new" {
+		t.Fatalf("stored refresh=(%q,%v)", plainRefresh, err)
+	}
+}
+
+func TestAccessTokenRequiresReauthorizationWhenRefreshIsRejected(t *testing.T) {
+	store := newMemoryStore()
+	refresher := &refreshingProvider{
+		fixedProvider:   fixedProvider{name: "github", configured: true},
+		expectedRefresh: "refresh-old",
+		err:             provider.ErrUnauthorized,
+	}
+	service, err := New(store, []provider.Client{refresher}, []byte("01234567890123456789012345678901"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	access, _ := service.encrypt([]byte("access-old"))
+	refresh, _ := service.encrypt([]byte("refresh-old"))
+	expired := time.Now().Add(-time.Minute)
+	store.credentials["local-user:github"] = StoredCredential{AccessToken: access, RefreshToken: refresh, ExpiresAt: &expired}
+
+	_, err = service.AccessToken(context.Background(), "local-user", "github")
+	if !errors.Is(err, ErrReauthorizationRequired) {
+		t.Fatalf("error=%v, want ErrReauthorizationRequired", err)
+	}
+}
+
 func TestLinkingAllProvidersDoesNotCreateLoginSessionAndSavesCiphertext(t *testing.T) {
 	store := newMemoryStore()
 	store.users["local-user"] = User{ID: "local-user", Username: "alice"}
@@ -282,9 +384,9 @@ func TestLinkingAllProvidersDoesNotCreateLoginSessionAndSavesCiphertext(t *testi
 		if err != nil || account != "tester" {
 			t.Fatalf("%s link=(%q,%v)", name, account, err)
 		}
-		ciphertext := store.credentials["local-user:"+name]
-		if len(ciphertext) == 0 || strings.Contains(string(ciphertext), "oauth-access") {
-			t.Fatalf("%s credential was not encrypted: %q", name, ciphertext)
+		credential := store.credentials["local-user:"+name]
+		if len(credential.AccessToken) == 0 || strings.Contains(string(credential.AccessToken), "oauth-access") {
+			t.Fatalf("%s credential was not encrypted: %q", name, credential.AccessToken)
 		}
 	}
 	if len(store.sessions) != 0 {

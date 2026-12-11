@@ -20,19 +20,27 @@ import (
 )
 
 var (
-	ErrInvalidState       = errors.New("invalid oauth state")
-	ErrInvalidSession     = errors.New("invalid session")
-	ErrNotConfigured      = errors.New("oauth provider not configured")
-	ErrInvalidUsername    = errors.New("invalid username")
-	ErrWeakPassword       = errors.New("password must be 8-72 bytes")
-	ErrUsernameTaken      = errors.New("username already exists")
-	ErrInvalidCredentials = errors.New("invalid credentials")
+	ErrInvalidState            = errors.New("invalid oauth state")
+	ErrInvalidSession          = errors.New("invalid session")
+	ErrNotConfigured           = errors.New("oauth provider not configured")
+	ErrInvalidUsername         = errors.New("invalid username")
+	ErrWeakPassword            = errors.New("password must be 8-72 bytes")
+	ErrUsernameTaken           = errors.New("username already exists")
+	ErrInvalidCredentials      = errors.New("invalid credentials")
+	ErrReauthorizationRequired = errors.New("provider reauthorization required")
 )
 
 var usernamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{2,31}$`)
 
 type User struct{ ID, Username string }
 type Credential struct{ Provider, ProviderUserID, Account string }
+type StoredCredential struct {
+	ProviderUserID string
+	Account        string
+	AccessToken    []byte
+	RefreshToken   []byte
+	ExpiresAt      *time.Time
+}
 type userIDKey struct{}
 
 func WithUserID(ctx context.Context, userID string) context.Context {
@@ -54,7 +62,7 @@ type Store interface {
 	UserBySession(context.Context, string) (User, error)
 	DeleteSession(context.Context, string) error
 	ListCredentials(context.Context, string) ([]Credential, error)
-	GetCredential(context.Context, string, string) ([]byte, error)
+	GetCredential(context.Context, string, string) (StoredCredential, error)
 	DisconnectProvider(context.Context, string, string) error
 	DeleteRepository(context.Context, string, string) error
 }
@@ -231,15 +239,66 @@ func (s *Service) AccessToken(ctx context.Context, userID, providerName string) 
 	if client == nil || !client.Configured() {
 		return provider.Token{}, ErrNotConfigured
 	}
-	ciphertext, err := s.store.GetCredential(ctx, userID, providerName)
+	stored, err := s.store.GetCredential(ctx, userID, providerName)
 	if err != nil {
 		return provider.Token{}, err
 	}
-	plain, err := Decrypt(ciphertext, s.key)
+	plain, err := Decrypt(stored.AccessToken, s.key)
 	if err != nil {
 		return provider.Token{}, err
 	}
-	return provider.Token{AccessToken: string(plain)}, nil
+	token := provider.Token{AccessToken: string(plain), ExpiresAt: stored.ExpiresAt}
+	if providerName == "github" && stored.ExpiresAt != nil && !stored.ExpiresAt.After(time.Now().Add(time.Minute)) {
+		return s.refreshCredential(ctx, userID, providerName, stored)
+	}
+	return token, nil
+}
+
+func (s *Service) RefreshAccessToken(ctx context.Context, userID, providerName string) (provider.Token, error) {
+	stored, err := s.store.GetCredential(ctx, userID, providerName)
+	if err != nil {
+		return provider.Token{}, err
+	}
+	return s.refreshCredential(ctx, userID, providerName, stored)
+}
+
+func (s *Service) refreshCredential(ctx context.Context, userID, providerName string, stored StoredCredential) (provider.Token, error) {
+	client := s.clients[providerName]
+	if client == nil || !client.Configured() {
+		return provider.Token{}, ErrNotConfigured
+	}
+	if len(stored.RefreshToken) == 0 {
+		return provider.Token{}, ErrReauthorizationRequired
+	}
+	plainRefresh, err := Decrypt(stored.RefreshToken, s.key)
+	if err != nil {
+		return provider.Token{}, err
+	}
+	refreshed, err := client.RefreshToken(ctx, string(plainRefresh))
+	if errors.Is(err, provider.ErrUnauthorized) || errors.Is(err, provider.ErrInvalid) {
+		return provider.Token{}, ErrReauthorizationRequired
+	}
+	if err != nil {
+		return provider.Token{}, err
+	}
+	effectiveRefresh := refreshed.RefreshToken
+	if effectiveRefresh == "" {
+		effectiveRefresh = string(plainRefresh)
+	}
+	access, err := s.encrypt([]byte(refreshed.AccessToken))
+	if err != nil {
+		return provider.Token{}, err
+	}
+	refresh, err := s.encrypt([]byte(effectiveRefresh))
+	if err != nil {
+		return provider.Token{}, err
+	}
+	identity := provider.Identity{ID: stored.ProviderUserID, Username: stored.Account}
+	if err := s.store.SaveCredential(ctx, userID, providerName, identity, access, refresh, refreshed.ExpiresAt); err != nil {
+		return provider.Token{}, err
+	}
+	refreshed.RefreshToken = effectiveRefresh
+	return refreshed, nil
 }
 
 func (s *Service) encrypt(plain []byte) ([]byte, error) {

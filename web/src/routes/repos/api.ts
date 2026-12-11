@@ -68,3 +68,15 @@ export async function registerRepositories(
   if (!response.ok) throw new Error(payload.message ?? '批量登记仓库失败')
   return payload.data ?? { created: 0, updated: 0 }
 }
+
+export async function deleteRepository(repositoryId: string): Promise<void> {
+  const response = await fetch(
+    `${API_BASE}/api/v1/repos/${encodeURIComponent(repositoryId)}`,
+    {
+      method: 'DELETE',
+      credentials: 'include',
+    },
+  )
+  const payload = (await response.json()) as Envelope<{ deleted: boolean }>
+  if (!response.ok) throw new Error(payload.message ?? '删除仓库登记失败')
+}

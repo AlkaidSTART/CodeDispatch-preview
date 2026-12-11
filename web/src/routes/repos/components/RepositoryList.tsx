@@ -1,12 +1,20 @@
-import { ArrowUpRightIcon, GitBranchIcon } from '@phosphor-icons/react'
+import {
+  ArrowUpRightIcon,
+  GitBranchIcon,
+  TrashIcon,
+} from '@phosphor-icons/react'
 import { providerName, purposeLabel, repositoryPurposes } from '../model'
 import type { Repository } from '../types'
 
 interface RepositoryListProps {
   repositories: Repository[]
+  onDelete: (repository: Repository) => void
 }
 
-export function RepositoryList({ repositories }: RepositoryListProps) {
+export function RepositoryList({
+  repositories,
+  onDelete,
+}: RepositoryListProps) {
   return (
     <>
       <section className="overflow-hidden rounded-2xl border border-neutral-200/80 bg-white">
@@ -67,15 +75,26 @@ export function RepositoryList({ repositories }: RepositoryListProps) {
                     ) : null}
                   </div>
                 </div>
-                <a
-                  href={repo.web_url}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex shrink-0 items-center gap-1 self-start whitespace-nowrap text-[12px] font-medium text-neutral-500 hover:text-neutral-900 sm:self-center"
-                >
-                  打开仓库
-                  <ArrowUpRightIcon size={14} />
-                </a>
+                <div className="flex shrink-0 items-center gap-2 self-start sm:self-center">
+                  <a
+                    href={repo.web_url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 whitespace-nowrap text-[12px] font-medium text-neutral-500 hover:text-neutral-900"
+                  >
+                    打开仓库
+                    <ArrowUpRightIcon size={14} />
+                  </a>
+                  <button
+                    type="button"
+                    aria-label={`删除仓库 ${repo.name}`}
+                    onClick={() => onDelete(repo)}
+                    className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[12px] font-medium text-neutral-400 transition-colors hover:bg-red-50 hover:text-red-600"
+                  >
+                    <TrashIcon size={14} />
+                    删除
+                  </button>
+                </div>
               </div>
             ))}
           </div>

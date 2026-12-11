@@ -203,6 +203,10 @@ func (h *ProviderAPI) ImportIssue(c *gin.Context) {
 		response.Error(c, http.StatusNotFound, http.StatusNotFound, "Issue 仓库或 Issue 不存在")
 		return
 	}
+	if errors.Is(err, auth.ErrReauthorizationRequired) {
+		response.Error(c, http.StatusUnauthorized, http.StatusUnauthorized, "平台授权已过期或失效，请到设置页重新连接平台账号")
+		return
+	}
 	if errors.Is(err, auth.ErrNotConfigured) {
 		response.Error(c, http.StatusBadGateway, http.StatusBadGateway, "请先连接该平台账号")
 		return
@@ -226,6 +230,10 @@ func (h *ProviderAPI) ListRepositoryCandidates(c *gin.Context) {
 	}
 	if errors.Is(err, service.ErrInvalid) {
 		response.BadRequest(c, "provider 无效")
+		return
+	}
+	if errors.Is(err, auth.ErrReauthorizationRequired) {
+		response.Error(c, http.StatusUnauthorized, http.StatusUnauthorized, "平台授权已过期或失效，请到设置页重新连接平台账号")
 		return
 	}
 	if errors.Is(err, auth.ErrNotConfigured) {
@@ -272,6 +280,10 @@ func (h *ProviderAPI) RegisterRepositoriesBatch(c *gin.Context) {
 		response.Error(c, http.StatusConflict, http.StatusConflict, "仓库登记冲突，请重新扫描后重试")
 		return
 	}
+	if errors.Is(err, auth.ErrReauthorizationRequired) {
+		response.Error(c, http.StatusUnauthorized, http.StatusUnauthorized, "平台授权已过期或失效，请到设置页重新连接平台账号")
+		return
+	}
 	if errors.Is(err, auth.ErrNotConfigured) {
 		response.Error(c, http.StatusBadGateway, http.StatusBadGateway, "请先连接该平台账号")
 		return
@@ -312,6 +324,10 @@ func (h *ProviderAPI) RegisterRepository(c *gin.Context) {
 	}
 	if errors.Is(err, service.ErrConflict) {
 		response.Error(c, http.StatusConflict, http.StatusConflict, "该平台仓库已登记")
+		return
+	}
+	if errors.Is(err, auth.ErrReauthorizationRequired) {
+		response.Error(c, http.StatusUnauthorized, http.StatusUnauthorized, "平台授权已过期或失效，请到设置页重新连接平台账号")
 		return
 	}
 	if errors.Is(err, auth.ErrNotConfigured) {

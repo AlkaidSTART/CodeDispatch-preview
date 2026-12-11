@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { ArrowsClockwiseIcon } from '@phosphor-icons/react'
 import { PageContainer } from '../../components/layout/PageContainer'
-import { Button, Notice } from '../../components/ui'
+import { Button, Dialog, Notice } from '../../components/ui'
 import {
+  deleteRepository,
   fetchRepositoryCandidates,
   fetchRepositoryPageData,
   registerRepositories,
@@ -23,6 +24,10 @@ export function ReposPage() {
   const [candidates, setCandidates] = useState<CandidateRow[]>([])
   const [scanning, setScanning] = useState(false)
   const [saving, setSaving] = useState(false)
+  const [repositoryToDelete, setRepositoryToDelete] =
+    useState<Repository | null>(null)
+  const [deleting, setDeleting] = useState(false)
+  const [deleteError, setDeleteError] = useState('')
   const [error, setError] = useState('')
   const [notice, setNotice] = useState(
     connectedProvider
@@ -181,6 +186,39 @@ export function ReposPage() {
     )
   }
 
+  function requestRepositoryDelete(repository: Repository) {
+    setRepositoryToDelete(repository)
+    setDeleteError('')
+  }
+
+  function closeDeleteDialog() {
+    if (deleting) return
+    setRepositoryToDelete(null)
+    setDeleteError('')
+  }
+
+  async function confirmRepositoryDelete() {
+    if (!repositoryToDelete) return
+    setDeleting(true)
+    setError('')
+    setDeleteError('')
+    try {
+      await deleteRepository(repositoryToDelete.id)
+      setRepos((current) =>
+        current.filter((repository) => repository.id !== repositoryToDelete.id),
+      )
+      setError('')
+      setNotice(`已删除仓库登记：${repositoryToDelete.name}`)
+      setRepositoryToDelete(null)
+    } catch (reason) {
+      setDeleteError(
+        reason instanceof Error ? reason.message : '删除仓库登记失败',
+      )
+    } finally {
+      setDeleting(false)
+    }
+  }
+
   return (
     <PageContainer
       title="业务仓库"
@@ -199,7 +237,7 @@ export function ReposPage() {
       {error ? <Notice tone="error">{error}</Notice> : null}
       {notice && !error ? <Notice tone="success">{notice}</Notice> : null}
 
-      <RepositoryList repositories={repos} />
+      <RepositoryList repositories={repos} onDelete={requestRepositoryDelete} />
       <RepositoryScanDialog
         open={scanOpen}
         providers={providers}
@@ -219,6 +257,37 @@ export function ReposPage() {
         onClearSelection={clearSelection}
         onRegister={() => void registerSelected()}
       />
+      <Dialog
+        open={repositoryToDelete !== null}
+        title="删除仓库登记？"
+        description={
+          repositoryToDelete
+            ? `确认删除“${repositoryToDelete.name}”的登记？已有 Issue、任务与历史运行数据会保留。`
+            : ''
+        }
+        onClose={closeDeleteDialog}
+      >
+        <div className="mt-5 space-y-4">
+          {deleteError ? <Notice tone="error">{deleteError}</Notice> : null}
+          <div className="flex justify-end gap-2">
+            <Button
+              variant="secondary"
+              onClick={closeDeleteDialog}
+              disabled={deleting}
+            >
+              取消
+            </Button>
+            <button
+              type="button"
+              onClick={() => void confirmRepositoryDelete()}
+              disabled={deleting}
+              className="inline-flex items-center justify-center whitespace-nowrap rounded-lg bg-red-600 px-3.5 py-2 text-[12.5px] font-medium text-white transition-colors hover:bg-red-700 disabled:cursor-not-allowed disabled:bg-red-300"
+            >
+              {deleting ? '删除中…' : '确认删除'}
+            </button>
+          </div>
+        </div>
+      </Dialog>
     </PageContainer>
   )
 }

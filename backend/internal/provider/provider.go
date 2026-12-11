@@ -15,6 +15,7 @@ import (
 )
 
 var ErrNotFound = errors.New("provider resource not found")
+var ErrUnauthorized = errors.New("provider authorization rejected")
 var ErrUnavailable = errors.New("provider unavailable")
 var ErrInvalid = errors.New("unsupported provider")
 
@@ -34,6 +35,7 @@ type Client interface {
 	Configured() bool
 	AuthorizationURL(state, redirectURI string) string
 	ExchangeCode(context.Context, string, string) (Token, error)
+	RefreshToken(context.Context, string) (Token, error)
 	CurrentUser(context.Context, Token) (Identity, error)
 	ListProjects(context.Context, Token) ([]Project, error)
 	GetProject(context.Context, Token, string) (Project, error)
@@ -125,6 +127,52 @@ func (c *client) ExchangeCode(ctx context.Context, code, redirectURI string) (To
 	}
 	return Token{AccessToken: payload.AccessToken, RefreshToken: payload.RefreshToken, ExpiresAt: expires}, nil
 }
+
+func (c *client) RefreshToken(ctx context.Context, refreshToken string) (Token, error) {
+	if c.name != "github" || strings.TrimSpace(refreshToken) == "" {
+		return Token{}, ErrInvalid
+	}
+	values := url.Values{
+		"client_id":     {c.clientID},
+		"client_secret": {c.clientSecret},
+		"refresh_token": {refreshToken},
+		"grant_type":    {"refresh_token"},
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.oauthBase+"/login/oauth/access_token", strings.NewReader(values.Encode()))
+	if err != nil {
+		return Token{}, ErrUnavailable
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Accept", "application/json")
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return Token{}, ErrUnavailable
+	}
+	defer resp.Body.Close()
+	var payload struct {
+		AccessToken      string `json:"access_token"`
+		RefreshToken     string `json:"refresh_token"`
+		ExpiresIn        int    `json:"expires_in"`
+		Error            string `json:"error"`
+		ErrorDescription string `json:"error_description"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
+		return Token{}, ErrUnavailable
+	}
+	if resp.StatusCode == http.StatusBadRequest || resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden || payload.Error != "" {
+		return Token{}, ErrUnauthorized
+	}
+	if resp.StatusCode < 200 || resp.StatusCode > 299 || payload.AccessToken == "" {
+		return Token{}, ErrUnavailable
+	}
+	var expires *time.Time
+	if payload.ExpiresIn > 0 {
+		t := time.Now().Add(time.Duration(payload.ExpiresIn) * time.Second)
+		expires = &t
+	}
+	return Token{AccessToken: payload.AccessToken, RefreshToken: payload.RefreshToken, ExpiresAt: expires}, nil
+}
+
 func (c *client) CurrentUser(ctx context.Context, token Token) (Identity, error) {
 	path := "/user"
 	if c.name == "gitlab" {
@@ -336,6 +384,10 @@ func (c *client) get(ctx context.Context, token Token, path string, target any) 
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusNotFound {
 		return ErrNotFound
+	}
+	if resp.StatusCode == http.StatusUnauthorized {
+		_, _ = io.Copy(io.Discard, resp.Body)
+		return ErrUnauthorized
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		_, _ = io.Copy(io.Discard, resp.Body)

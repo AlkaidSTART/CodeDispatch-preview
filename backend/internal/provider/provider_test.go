@@ -2,12 +2,14 @@ package provider
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestProviderParsesGitHubProjectAndIssue(t *testing.T) {
@@ -66,6 +68,61 @@ func TestGitHubAuthorizationURLEncodesStateAndRedirect(t *testing.T) {
 	target := client.AuthorizationURL("opaque-state", "https://service.test/api/v1/auth/github/callback")
 	if target != "https://github.com/login/oauth/authorize?client_id=client+id&redirect_uri=https%3A%2F%2Fservice.test%2Fapi%2Fv1%2Fauth%2Fgithub%2Fcallback&scope=repo+read%3Auser+user%3Aemail&state=opaque-state" {
 		t.Fatalf("authorization URL=%s", target)
+	}
+}
+
+func TestGitHubRefreshTokenUsesOAuthEndpointAndReturnsRotatedTokens(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/login/oauth/access_token" {
+			t.Errorf("request=%s %s", r.Method, r.URL.Path)
+		}
+		if err := r.ParseForm(); err != nil {
+			t.Fatal(err)
+		}
+		if r.Form.Get("client_id") != "id" || r.Form.Get("client_secret") != "secret" || r.Form.Get("refresh_token") != "refresh-old" || r.Form.Get("grant_type") != "refresh_token" {
+			t.Errorf("form=%v", r.Form)
+		}
+		_, _ = w.Write([]byte(`{"access_token":"access-new","refresh_token":"refresh-new","expires_in":28800}`))
+	}))
+	defer server.Close()
+
+	client := NewTestClient("github", server.URL, server.URL, "id", "secret", server.Client())
+	token, err := client.RefreshToken(context.Background(), "refresh-old")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if token.AccessToken != "access-new" || token.RefreshToken != "refresh-new" {
+		t.Fatalf("token=%+v", token)
+	}
+	if token.ExpiresAt == nil || !token.ExpiresAt.After(time.Now().Add(7*time.Hour)) {
+		t.Fatalf("expiry=%v", token.ExpiresAt)
+	}
+}
+
+func TestGitHubRefreshTokenMapsRejectedRefreshToken(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"error":"bad_refresh_token","error_description":"The refresh token is invalid."}`))
+	}))
+	defer server.Close()
+
+	client := NewTestClient("github", server.URL, server.URL, "id", "secret", server.Client())
+	_, err := client.RefreshToken(context.Background(), "refresh-old")
+	if !errors.Is(err, ErrUnauthorized) {
+		t.Fatalf("error=%v, want ErrUnauthorized", err)
+	}
+}
+
+func TestProviderMapsUnauthorizedResponse(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = w.Write([]byte(`{"message":"Bad credentials"}`))
+	}))
+	defer server.Close()
+
+	client := NewTestClient("github", server.URL, server.URL, "id", "secret", server.Client())
+	_, err := client.GetProject(context.Background(), Token{AccessToken: "expired"}, "owner/repo")
+	if !errors.Is(err, ErrUnauthorized) {
+		t.Fatalf("error=%v, want ErrUnauthorized", err)
 	}
 }
 

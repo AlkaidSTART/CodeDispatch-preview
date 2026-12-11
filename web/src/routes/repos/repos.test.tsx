@@ -1,4 +1,4 @@
-import { screen } from '@testing-library/react'
+import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, test, vi } from 'vitest'
 import { renderAtPath } from '../../test/renderApp'
@@ -8,6 +8,47 @@ const providers = [
   { provider: 'github', name: 'GitHub', configured: true, connected: true },
   { provider: 'gitee', name: 'Gitee', configured: true, connected: true },
 ]
+
+const registeredRepository = {
+  id: 'repo-delete',
+  provider: 'github',
+  kind: 'issue',
+  purposes: ['issue', 'business'],
+  project_path: 'team/delete-repo',
+  name: 'delete-repo',
+  web_url: 'https://github.example/team/delete-repo',
+  default_branch: 'main',
+  description: 'Repository used to verify the delete flow',
+  tech_stack: [],
+}
+
+function mockRepositoryPage(deleteResponse: () => Response) {
+  let deleteRequests = 0
+  const fetchMock = vi
+    .spyOn(globalThis, 'fetch')
+    .mockImplementation(async (input, init) => {
+      const url = String(input)
+      if (url.endsWith('/repos/repo-delete') && init?.method === 'DELETE') {
+        deleteRequests += 1
+        return deleteResponse()
+      }
+      if (url.endsWith('/repos')) {
+        return Response.json({
+          code: 0,
+          data: { items: [registeredRepository] },
+        })
+      }
+      if (url.endsWith('/settings')) {
+        return Response.json({ code: 0, data: { providers } })
+      }
+      throw new Error(`Unexpected request: ${url}`)
+    })
+
+  return {
+    fetchMock,
+    getDeleteRequests: () => deleteRequests,
+  }
+}
 
 afterEach(() => {
   vi.restoreAllMocks()
@@ -179,4 +220,82 @@ test('truncates long repo names/paths and constrains register modal height', asy
   await user.click(screen.getByRole('button', { name: '扫描仓库' }))
   const dialog = screen.getByRole('dialog')
   expect(dialog).toHaveClass('max-h-[calc(100vh-2rem)]', 'overflow-y-auto')
+})
+
+test('cancels repository deletion without sending a request', async () => {
+  const user = userEvent.setup()
+  const { getDeleteRequests } = mockRepositoryPage(() =>
+    Response.json({ code: 0, data: { deleted: true } }),
+  )
+
+  renderAtPath('/repos')
+
+  await user.click(
+    await screen.findByRole('button', { name: '删除仓库 delete-repo' }),
+  )
+  expect(screen.getByRole('dialog')).toBeInTheDocument()
+  expect(
+    screen.getByText(/已有 Issue、任务与历史运行数据会保留/),
+  ).toBeInTheDocument()
+
+  await user.click(screen.getByRole('button', { name: '取消' }))
+
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  expect(
+    screen.getByRole('button', { name: '删除仓库 delete-repo' }),
+  ).toBeInTheDocument()
+  expect(getDeleteRequests()).toBe(0)
+})
+
+test('confirms and removes a registered repository', async () => {
+  const user = userEvent.setup()
+  const { fetchMock, getDeleteRequests } = mockRepositoryPage(() =>
+    Response.json({ code: 0, data: { deleted: true } }),
+  )
+
+  renderAtPath('/repos')
+
+  await user.click(
+    await screen.findByRole('button', { name: '删除仓库 delete-repo' }),
+  )
+  await user.click(screen.getByRole('button', { name: '确认删除' }))
+
+  await waitFor(() =>
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument(),
+  )
+  expect(
+    screen.queryByRole('button', { name: '删除仓库 delete-repo' }),
+  ).not.toBeInTheDocument()
+  expect(screen.getByText('已删除仓库登记：delete-repo')).toBeInTheDocument()
+  expect(getDeleteRequests()).toBe(1)
+  expect(fetchMock).toHaveBeenCalledWith(
+    '/api/v1/repos/repo-delete',
+    expect.objectContaining({ method: 'DELETE', credentials: 'include' }),
+  )
+})
+
+test('keeps the repository and shows an error when deletion fails', async () => {
+  const user = userEvent.setup()
+  const { getDeleteRequests } = mockRepositoryPage(() =>
+    Response.json(
+      { code: 500, message: '仓库正在运行任务，暂时不能删除' },
+      { status: 500 },
+    ),
+  )
+
+  renderAtPath('/repos')
+
+  await user.click(
+    await screen.findByRole('button', { name: '删除仓库 delete-repo' }),
+  )
+  await user.click(screen.getByRole('button', { name: '确认删除' }))
+
+  expect(
+    await screen.findByText('仓库正在运行任务，暂时不能删除'),
+  ).toBeInTheDocument()
+  expect(screen.getByRole('dialog')).toBeInTheDocument()
+  expect(
+    screen.getByRole('button', { name: '删除仓库 delete-repo' }),
+  ).toBeInTheDocument()
+  expect(getDeleteRequests()).toBe(1)
 })

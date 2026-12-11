@@ -31,7 +31,8 @@ type storedOAuthState struct {
 
 type storedCredential struct {
 	providerUserID, account string
-	access                  []byte
+	access, refresh         []byte
+	expiresAt               *time.Time
 }
 
 type memoryStore struct {
@@ -145,12 +146,18 @@ func (s *memoryStore) ListCredentials(_ context.Context, userID string) ([]auth.
 	}
 	return items, nil
 }
-func (s *memoryStore) GetCredential(_ context.Context, userID, providerName string) ([]byte, error) {
+func (s *memoryStore) GetCredential(_ context.Context, userID, providerName string) (auth.StoredCredential, error) {
 	credential, ok := s.credentials[userID+"|"+providerName]
 	if !ok {
-		return nil, auth.ErrNotConfigured
+		return auth.StoredCredential{}, auth.ErrNotConfigured
 	}
-	return append([]byte(nil), credential.access...), nil
+	return auth.StoredCredential{
+		ProviderUserID: credential.providerUserID,
+		Account:        credential.account,
+		AccessToken:    append([]byte(nil), credential.access...),
+		RefreshToken:   append([]byte(nil), credential.refresh...),
+		ExpiresAt:      credential.expiresAt,
+	}, nil
 }
 func (s *memoryStore) DeleteRepository(_ context.Context, userID, repoID string) error {
 	for i, item := range s.repositories {
@@ -204,8 +211,14 @@ func (s *memoryStore) UserCredentialsByUsername(_ context.Context, username stri
 	}
 	return auth.User{}, "", auth.ErrInvalidCredentials
 }
-func (s *memoryStore) SaveCredential(_ context.Context, userID, providerName string, identity provider.Identity, access, _ []byte, _ *time.Time) error {
-	s.credentials[userID+"|"+providerName] = storedCredential{providerUserID: identity.ID, account: identity.Username, access: append([]byte(nil), access...)}
+func (s *memoryStore) SaveCredential(_ context.Context, userID, providerName string, identity provider.Identity, access, refresh []byte, expires *time.Time) error {
+	s.credentials[userID+"|"+providerName] = storedCredential{
+		providerUserID: identity.ID,
+		account:        identity.Username,
+		access:         append([]byte(nil), access...),
+		refresh:        append([]byte(nil), refresh...),
+		expiresAt:      expires,
+	}
 	return nil
 }
 func (s *memoryStore) CreateSession(_ context.Context, tokenHash, userID string, _ time.Time) error {
@@ -269,6 +282,11 @@ func configuredProvider(t *testing.T, app *App, store *memoryStore, name, apiURL
 	default:
 		oauthURL = apiURL
 	}
+	return configuredProviderWithOAuth(t, app, store, name, apiURL, oauthURL, client)
+}
+
+func configuredProviderWithOAuth(t *testing.T, app *App, store *memoryStore, name, apiURL, oauthURL string, client *http.Client) context.Context {
+	t.Helper()
 	app.providers[name] = provider.NewTestClient(name, apiURL, oauthURL, "client-id", "client-secret", client)
 	key, err := auth.EncryptionKey(testEncryptionKey)
 	if err != nil {
@@ -535,6 +553,104 @@ func TestRepositoryCandidatesMarkRegisteredRepositories(t *testing.T) {
 	}
 	if byPath["team/new"].Registered || len(byPath["team/new"].Purposes) != 2 {
 		t.Fatalf("new candidate=%+v", byPath["team/new"])
+	}
+}
+
+func TestRepositoryCandidatesRefreshesUnauthorizedGitHubTokenAndRetries(t *testing.T) {
+	apiCalls := 0
+	refreshCalls := 0
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/login/oauth/access_token":
+			refreshCalls++
+			if err := r.ParseForm(); err != nil {
+				t.Fatal(err)
+			}
+			if r.Form.Get("refresh_token") != "refresh-old" || r.Form.Get("grant_type") != "refresh_token" {
+				t.Errorf("refresh form=%v", r.Form)
+			}
+			_, _ = w.Write([]byte(`{"access_token":"access-new","refresh_token":"refresh-new","expires_in":28800}`))
+		case "/user/repos":
+			apiCalls++
+			if r.Header.Get("Authorization") == "Bearer access-old" {
+				w.WriteHeader(http.StatusUnauthorized)
+				_, _ = w.Write([]byte(`{"message":"Bad credentials"}`))
+				return
+			}
+			if r.Header.Get("Authorization") != "Bearer access-new" {
+				t.Errorf("authorization=%q", r.Header.Get("Authorization"))
+			}
+			if r.URL.Query().Get("page") == "1" {
+				_, _ = w.Write([]byte(`[{"id":31,"full_name":"team/fresh","name":"fresh","html_url":"https://github.test/team/fresh","clone_url":"https://github.test/team/fresh.git","default_branch":"main"}]`))
+				return
+			}
+			_, _ = w.Write([]byte(`[]`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	app, store := configuredApp(t, "http://gitlab.test")
+	ctx := configuredProviderWithOAuth(t, app, store, "github", server.URL, server.URL, server.Client())
+	expires := time.Now().Add(time.Hour)
+	store.credentials["user-1|github"] = storedCredential{
+		providerUserID: "provider-user",
+		account:        "linked-user",
+		access:         encryptTestToken(t, "access-old"),
+		refresh:        encryptTestToken(t, "refresh-old"),
+		expiresAt:      &expires,
+	}
+
+	items, err := app.ListProviderRepositoryCandidates(ctx, "github")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 1 || items[0].ProjectPath != "team/fresh" {
+		t.Fatalf("items=%+v", items)
+	}
+	if refreshCalls != 1 || apiCalls != 2 {
+		t.Fatalf("refreshCalls=%d apiCalls=%d", refreshCalls, apiCalls)
+	}
+	stored := store.credentials["user-1|github"]
+	plainAccess, err := auth.Decrypt(stored.access, []byte(testEncryptionKey))
+	if err != nil || string(plainAccess) != "access-new" {
+		t.Fatalf("stored access=(%q,%v)", plainAccess, err)
+	}
+	plainRefresh, err := auth.Decrypt(stored.refresh, []byte(testEncryptionKey))
+	if err != nil || string(plainRefresh) != "refresh-new" {
+		t.Fatalf("stored refresh=(%q,%v)", plainRefresh, err)
+	}
+}
+
+func TestRepositoryCandidatesReturnsReauthorizationRequiredWhenRefreshRejected(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/login/oauth/access_token":
+			_, _ = w.Write([]byte(`{"error":"bad_refresh_token","error_description":"The refresh token is invalid."}`))
+		case "/user/repos":
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte(`{"message":"Bad credentials"}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	app, store := configuredApp(t, "http://gitlab.test")
+	ctx := configuredProviderWithOAuth(t, app, store, "github", server.URL, server.URL, server.Client())
+	expires := time.Now().Add(time.Hour)
+	store.credentials["user-1|github"] = storedCredential{
+		providerUserID: "provider-user",
+		account:        "linked-user",
+		access:         encryptTestToken(t, "access-old"),
+		refresh:        encryptTestToken(t, "refresh-old"),
+		expiresAt:      &expires,
+	}
+
+	_, err := app.ListProviderRepositoryCandidates(ctx, "github")
+	if !errors.Is(err, auth.ErrReauthorizationRequired) {
+		t.Fatalf("error=%v, want ErrReauthorizationRequired", err)
 	}
 }
 

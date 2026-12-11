@@ -107,6 +107,8 @@ Scans every project accessible to the signed-in user's OAuth account, using prov
 
 Unregistered candidates default to both purposes. `provider` is required and must be configured and connected.
 
+GitHub OAuth access tokens are refreshed automatically when they are within one minute of expiry or when GitHub returns `401 Unauthorized`. The backend uses the encrypted refresh token, persists any rotated token pair, and retries the provider request once. If refreshing also fails, protected provider endpoints return `401` with a message asking the user to reconnect the provider account; a temporary provider outage remains `502`.
+
 `POST /api/v1/repos/batch`
 
 ```json

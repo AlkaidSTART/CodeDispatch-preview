@@ -34,7 +34,7 @@ type Store interface {
 	InboxSummary(context.Context, string) (model.InboxSummary, error)
 	RunsSummary(context.Context, string, int) (model.RunsSummary, error)
 	ListCredentials(context.Context, string) ([]auth.Credential, error)
-	GetCredential(context.Context, string, string) ([]byte, error)
+	GetCredential(context.Context, string, string) (auth.StoredCredential, error)
 }
 
 type RepositorySelection struct {
@@ -82,16 +82,17 @@ func (a *App) RegisterProviderRepository(ctx context.Context, providerName, kind
 	if client == nil || !client.Configured() {
 		return model.Repository{}, auth.ErrNotConfigured
 	}
-	token, err := a.accessToken(ctx, providerName)
-	if err != nil {
-		return model.Repository{}, err
-	}
-	project, err := client.GetProject(ctx, token, projectPath)
+	var project provider.Project
+	err := a.withProviderToken(ctx, providerName, func(token provider.Token) error {
+		var callErr error
+		project, callErr = client.GetProject(ctx, token, projectPath)
+		return callErr
+	})
 	if errors.Is(err, provider.ErrNotFound) {
 		return model.Repository{}, ErrNotFound
 	}
 	if err != nil {
-		return model.Repository{}, ErrGitLabUnavailable
+		return model.Repository{}, err
 	}
 	purposes, err := normalizeRepositoryPurposes(requestedPurposes, kind)
 	if err != nil {
@@ -229,11 +230,12 @@ func (a *App) listProviderProjects(ctx context.Context, providerName string) ([]
 	if client == nil || !client.Configured() {
 		return nil, auth.ErrNotConfigured
 	}
-	token, err := a.accessToken(ctx, providerName)
-	if err != nil {
-		return nil, err
-	}
-	projects, err := client.ListProjects(ctx, token)
+	var projects []provider.Project
+	err := a.withProviderToken(ctx, providerName, func(token provider.Token) error {
+		var callErr error
+		projects, callErr = client.ListProjects(ctx, token)
+		return callErr
+	})
 	if errors.Is(err, provider.ErrInvalid) {
 		return nil, ErrInvalid
 	}
@@ -241,7 +243,7 @@ func (a *App) listProviderProjects(ctx context.Context, providerName string) ([]
 		return nil, ErrNotFound
 	}
 	if err != nil {
-		return nil, ErrGitLabUnavailable
+		return nil, err
 	}
 	return projects, nil
 }
@@ -303,16 +305,17 @@ func (a *App) ImportProviderIssue(ctx context.Context, providerName, projectPath
 	if client == nil || !client.Configured() {
 		return model.IssuePlan{}, false, auth.ErrNotConfigured
 	}
-	token, err := a.accessToken(ctx, providerName)
-	if err != nil {
-		return model.IssuePlan{}, false, err
-	}
-	issue, err := client.GetIssue(ctx, token, issueRepo.ProjectPath, iid)
+	var issue provider.Issue
+	err = a.withProviderToken(ctx, providerName, func(token provider.Token) error {
+		var callErr error
+		issue, callErr = client.GetIssue(ctx, token, issueRepo.ProjectPath, iid)
+		return callErr
+	})
 	if errors.Is(err, provider.ErrNotFound) {
 		return model.IssuePlan{}, false, ErrNotFound
 	}
 	if err != nil {
-		return model.IssuePlan{}, false, ErrGitLabUnavailable
+		return model.IssuePlan{}, false, err
 	}
 	return a.store.ImportIssue(ctx, model.IssuePlan{ID: uuid.NewString(), OwnerID: auth.UserID(ctx), Provider: providerName, ProjectPath: issueRepo.ProjectPath, ProviderProjectID: issueRepo.ProviderProjectID, IssueIID: issue.Number, Title: issue.Title, Description: issue.Body, GitLabState: issue.State, WebURL: issue.WebURL, Status: "DRAFT"})
 }
@@ -322,6 +325,29 @@ func (a *App) accessToken(ctx context.Context, providerName string) (provider.To
 		return provider.Token{}, auth.ErrNotConfigured
 	}
 	return a.auth.AccessToken(ctx, auth.UserID(ctx), providerName)
+}
+
+func (a *App) withProviderToken(ctx context.Context, providerName string, call func(provider.Token) error) error {
+	token, err := a.accessToken(ctx, providerName)
+	if err != nil {
+		return err
+	}
+	err = call(token)
+	if !errors.Is(err, provider.ErrUnauthorized) {
+		return err
+	}
+	if a.auth == nil {
+		return auth.ErrNotConfigured
+	}
+	token, err = a.auth.RefreshAccessToken(ctx, auth.UserID(ctx), providerName)
+	if err != nil {
+		return err
+	}
+	err = call(token)
+	if errors.Is(err, provider.ErrUnauthorized) {
+		return auth.ErrReauthorizationRequired
+	}
+	return err
 }
 
 func validProvider(value string) bool {
