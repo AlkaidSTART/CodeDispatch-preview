@@ -3,7 +3,6 @@ package service
 import (
 	"context"
 	"errors"
-	"strings"
 	"time"
 
 	"codedispatch-preview/internal/model"
@@ -124,7 +123,3 @@ func (m *memoryLLMStore) TouchLLMGatewayClientKey(_ context.Context, keyID strin
 
 var _ LLMGatewayConnectionStore = (*memoryLLMStore)(nil)
 var _ LLMGatewayClientKeyStore = (*memoryLLMStore)(nil)
-
-func keyContainsPlaintext(raw []byte, plaintext string) bool {
-	return strings.Contains(string(raw), plaintext)
-}

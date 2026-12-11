@@ -15,7 +15,6 @@ import (
 	"codedispatch-preview/pkg/response"
 
 	"github.com/gin-gonic/gin"
-	"github.com/google/uuid"
 )
 
 type LLMGatewayHandler struct{ app *service.App }
@@ -523,5 +522,3 @@ func normalizeGeminiFinishReason(reason string) string {
 		return strings.ToUpper(reason)
 	}
 }
-
-func newGatewayID(prefix string) string { return prefix + uuid.NewString() }

@@ -1,12 +1,12 @@
 # API v1
 
-All endpoints return the standard envelope:
+All `/api/v1` configuration and application endpoints return the standard envelope:
 
 ```json
 {"code":0,"message":"ok","data":{},"request_id":"..."}
 ```
 
-The API stores user-owned repositories, Issue plans, and workflow layout in PostgreSQL. SQL migrations run at service startup. Except local registration/login, OAuth callbacks, and liveness, API calls require the `codedispatch_session` cookie issued by local username/password login. State-changing routes check same-origin request metadata.
+The API stores user-owned repositories, Issue plans, and workflow layout in PostgreSQL. SQL migrations run at service startup. Except local registration/login, OAuth callbacks, and liveness, `/api/v1` calls require the `codedispatch_session` cookie issued by local username/password login. State-changing `/api/v1` routes check same-origin request metadata. The public `/v1` and `/v1beta` LLM gateway endpoints instead use generated client API keys and return protocol-native JSON as documented below.
 
 ## Authentication and platform connections
 

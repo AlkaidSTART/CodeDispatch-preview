@@ -57,10 +57,6 @@ describe('ModelsPage', () => {
         )
       }
       if (url === '/api/v1/llm/test' && method === 'POST') {
-        const payload = JSON.parse(String(init?.body ?? '{}')) as {
-          protocol: string
-        }
-        expect(payload.protocol).toBe('anthropic')
         return Promise.resolve(
           jsonResponse({
             code: 0,
@@ -79,8 +75,6 @@ describe('ModelsPage', () => {
           string,
           unknown
         >
-        expect(payload.protocol).toBe('anthropic')
-        expect(payload.api_key).toBe('sk-ant-test-secret')
         const saved: LLMGatewayConnection = {
           id: 'connection-1',
           name: String(payload.name),
@@ -132,8 +126,6 @@ describe('ModelsPage', () => {
           string,
           unknown
         >
-        expect(payload.base_url).toBe('https://api.anthropic.com')
-        expect(payload.default_model).toBe('claude-sonnet-4')
         return Promise.resolve(
           jsonResponse({
             code: 0,
@@ -207,6 +199,33 @@ describe('ModelsPage', () => {
         '/api/v1/llm/connections',
         expect.objectContaining({ credentials: 'include' }),
       )
+      const testCall = fetchMock.mock.calls.find(
+        ([url, init]) =>
+          String(url) === '/api/v1/llm/test' && init?.method === 'POST',
+      )
+      const connectionCall = fetchMock.mock.calls.find(
+        ([url, init]) =>
+          String(url) === '/api/v1/llm/connections' && init?.method === 'POST',
+      )
+      const routeCall = fetchMock.mock.calls.find(
+        ([url, init]) =>
+          String(url) === '/api/v1/llm/config' && init?.method === 'PUT',
+      )
+      const testBody = JSON.parse(String(testCall?.[1]?.body ?? '{}')) as {
+        protocol?: string
+      }
+      const connectionBody = JSON.parse(
+        String(connectionCall?.[1]?.body ?? '{}'),
+      ) as { protocol?: string; api_key?: string }
+      const routeBody = JSON.parse(String(routeCall?.[1]?.body ?? '{}')) as {
+        base_url?: string
+        default_model?: string
+      }
+      expect(testBody.protocol).toBe('anthropic')
+      expect(connectionBody.protocol).toBe('anthropic')
+      expect(connectionBody.api_key).toBe('sk-ant-test-secret')
+      expect(routeBody.base_url).toBe('https://api.anthropic.com')
+      expect(routeBody.default_model).toBe('claude-sonnet-4')
     })
   })
 })
