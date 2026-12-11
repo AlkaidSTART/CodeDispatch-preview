@@ -1,0 +1,113 @@
+import { useEffect, useState } from 'react'
+import { PlusIcon } from '@phosphor-icons/react'
+import { PageContainer } from '../../components/layout/PageContainer'
+import { Button, Notice } from '../../components/ui'
+import { fetchIssuesPageData, importIssue } from './api'
+import { ImportIssueDialog } from './components/ImportIssueDialog'
+import { IssueList } from './components/IssueList'
+import type { ImportIssueInput, Issue, Provider, Repository } from './types'
+
+const STATUS_TABS = [
+  '全部',
+  '待拆分',
+  '待确认拆分',
+  '执行中',
+  '部分合并',
+  '已完成',
+]
+
+export function IssuesPage() {
+  const [issues, setIssues] = useState<Issue[]>([])
+  const [repos, setRepos] = useState<Repository[]>([])
+  const [providers, setProviders] = useState<Provider[]>([])
+  const [open, setOpen] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+
+  async function load() {
+    const data = await fetchIssuesPageData()
+    setIssues(data.issues)
+    setRepos(data.repos)
+    setProviders(data.providers)
+  }
+
+  useEffect(() => {
+    let active = true
+    void fetchIssuesPageData()
+      .then((data) => {
+        if (!active) return
+        setIssues(data.issues)
+        setRepos(data.repos)
+        setProviders(data.providers)
+      })
+      .catch((reason: unknown) => {
+        if (active) {
+          setError(
+            reason instanceof Error ? reason.message : '加载任务数据失败',
+          )
+        }
+      })
+    return () => {
+      active = false
+    }
+  }, [])
+
+  async function handleImport(input: ImportIssueInput) {
+    setBusy(true)
+    setError('')
+    try {
+      await importIssue(input)
+      setOpen(false)
+      await load()
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : '导入 Issue 失败')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <PageContainer
+      title="任务编排"
+      badge="GitLab · GitHub · Gitee"
+      description="从 GitLab、GitHub 或 Gitee 导入 Issue，整理拆分草案并独立选择跨平台目标仓库。保存草案不会派发 Agent。"
+      actions={
+        <Button
+          size="lg"
+          leadingIcon={<PlusIcon size={14} weight="bold" />}
+          onClick={() => setOpen(true)}
+        >
+          导入 Issue
+        </Button>
+      }
+    >
+      {error ? <Notice tone="error">{error}</Notice> : null}
+      <div className="flex flex-wrap items-center gap-1.5">
+        {STATUS_TABS.map((label, index) => (
+          <span
+            key={label}
+            className={`rounded-full px-3 py-1 text-[12.5px] ${index === 0 ? 'bg-neutral-900 font-medium text-white' : 'border border-neutral-200/80 bg-white text-neutral-600'}`}
+          >
+            {label}
+          </span>
+        ))}
+      </div>
+      <IssueList issues={issues} />
+      <section className="rounded-2xl border border-amber-200/80 bg-amber-50/70 px-5 py-4">
+        <h2 className="text-[13px] font-medium text-amber-900">当前能力边界</h2>
+        <p className="mt-1 text-[12px] leading-relaxed text-amber-800">
+          本阶段可读取三平台 Issue
+          并登记跨平台目标仓库；PR/MR、CI、评论回写和代码合并会在后续平台适配阶段启用。
+        </p>
+      </section>
+      <ImportIssueDialog
+        open={open}
+        providers={providers}
+        repositories={repos}
+        busy={busy}
+        onClose={() => setOpen(false)}
+        onSubmit={handleImport}
+      />
+    </PageContainer>
+  )
+}

@@ -8,13 +8,13 @@ import {
 import type { RouterHistory } from '@tanstack/react-router'
 import { AppShell } from './components/layout/AppShell'
 import { hasActiveSession } from './lib/auth'
-import { InboxPage } from './pages/InboxPage'
-import { IssueDetailPage } from './pages/IssueDetailPage'
-import { IssuesPage } from './pages/IssuesPage'
-import { LoginPage } from './pages/LoginPage'
-import { ReposPage } from './pages/ReposPage'
-import { RunsPage } from './pages/RunsPage'
-import { SettingsPage } from './pages/SettingsPage'
+import { InboxPage } from './routes/inbox'
+import { IssueDetailPage } from './routes/issues/$issueId'
+import { IssuesPage } from './routes/issues'
+import { LoginPage } from './routes/login'
+import { ReposPage } from './routes/repos'
+import { RunsPage } from './routes/runs'
+import { SettingsPage } from './routes/settings'
 
 interface RouterContext {
   authCheck: () => Promise<boolean>

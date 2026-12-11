@@ -3,8 +3,8 @@ import type { FormEvent } from 'react'
 import { useNavigate } from '@tanstack/react-router'
 import { SignInIcon, UserPlusIcon } from '@phosphor-icons/react'
 import { motion } from 'motion/react'
-
-type AuthMode = 'login' | 'register'
+import { Field, Notice } from '../../components/ui'
+import { authenticate, type AuthMode } from './api'
 
 export function LoginPage() {
   const navigate = useNavigate()
@@ -34,17 +34,7 @@ export function LoginPage() {
     }
     setSubmitting(true)
     try {
-      const response = await fetch(
-        `/api/v1/auth/${mode === 'login' ? 'login' : 'register'}`,
-        {
-          method: 'POST',
-          credentials: 'include',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ username, password }),
-        },
-      )
-      const payload = (await response.json()) as { message?: string }
-      if (!response.ok) throw new Error(payload.message ?? '认证失败')
+      await authenticate(mode, username, password)
       await navigate({ to: '/inbox' })
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : '认证失败')
@@ -98,40 +88,24 @@ export function LoginPage() {
           </button>
         </div>
 
-        {oauthFailed ? (
-          <p
-            role="alert"
-            className="mb-4 break-words rounded-lg bg-red-50 px-3 py-2 text-[12.5px] text-red-700"
-          >
-            平台授权失败，请重新登录后在系统设置中重试。
-          </p>
-        ) : null}
-        {authRequired ? (
-          <p
-            role="alert"
-            className="mb-4 break-words rounded-lg bg-amber-50 px-3 py-2 text-[12.5px] text-amber-700"
-          >
-            请先登录平台账号，再连接代码平台。
-          </p>
-        ) : null}
-        {error ? (
-          <p
-            role="alert"
-            className="mb-4 break-words rounded-lg bg-red-50 px-3 py-2 text-[12.5px] text-red-700"
-          >
-            {error}
-          </p>
-        ) : null}
+        <div className="mb-4 space-y-2">
+          {oauthFailed ? (
+            <Notice tone="error">
+              平台授权失败，请重新登录后在系统设置中重试。
+            </Notice>
+          ) : null}
+          {authRequired ? (
+            <Notice tone="warning">请先登录平台账号，再连接代码平台。</Notice>
+          ) : null}
+          {error ? <Notice tone="error">{error}</Notice> : null}
+        </div>
 
         <form
           aria-label={isRegister ? '创建账号表单' : '登录表单'}
           className="space-y-4"
           onSubmit={(event) => void submit(event)}
         >
-          <label className="block">
-            <span className="mb-1.5 block text-[12.5px] font-medium text-neutral-700">
-              用户名
-            </span>
+          <Field label="用户名">
             <input
               name="username"
               autoComplete="username"
@@ -144,11 +118,8 @@ export function LoginPage() {
               onChange={(event) => setUsername(event.target.value)}
               className="w-full rounded-xl border border-neutral-200 bg-white px-3.5 py-2.5 text-[13.5px] text-neutral-950 outline-none transition focus:border-neutral-400 focus:ring-4 focus:ring-neutral-100"
             />
-          </label>
-          <label className="block">
-            <span className="mb-1.5 block text-[12.5px] font-medium text-neutral-700">
-              密码
-            </span>
+          </Field>
+          <Field label="密码">
             <input
               name="password"
               type="password"
@@ -160,12 +131,9 @@ export function LoginPage() {
               onChange={(event) => setPassword(event.target.value)}
               className="w-full rounded-xl border border-neutral-200 bg-white px-3.5 py-2.5 text-[13.5px] text-neutral-950 outline-none transition focus:border-neutral-400 focus:ring-4 focus:ring-neutral-100"
             />
-          </label>
+          </Field>
           {isRegister ? (
-            <label className="block">
-              <span className="mb-1.5 block text-[12.5px] font-medium text-neutral-700">
-                确认密码
-              </span>
+            <Field label="确认密码">
               <input
                 name="confirm-password"
                 type="password"
@@ -177,7 +145,7 @@ export function LoginPage() {
                 onChange={(event) => setConfirmPassword(event.target.value)}
                 className="w-full rounded-xl border border-neutral-200 bg-white px-3.5 py-2.5 text-[13.5px] text-neutral-950 outline-none transition focus:border-neutral-400 focus:ring-4 focus:ring-neutral-100"
               />
-            </label>
+            </Field>
           ) : null}
           <button
             type="submit"

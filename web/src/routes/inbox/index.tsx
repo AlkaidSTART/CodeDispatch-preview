@@ -4,7 +4,8 @@ import {
   CheckCircleIcon,
   ListChecksIcon,
 } from '@phosphor-icons/react'
-import { PageContainer } from '../components/layout/PageContainer'
+import { PageContainer } from '../../components/layout/PageContainer'
+import { EmptyState } from '../../components/ui'
 
 export function InboxPage() {
   return (
@@ -40,18 +41,16 @@ export function InboxPage() {
         </div>
       </section>
 
-      <section className="rounded-2xl border border-dashed border-neutral-200 bg-[#FAFAFA]/60 px-6 py-14 text-center">
-        <span className="mx-auto mb-3 flex h-10 w-10 items-center justify-center rounded-full border border-neutral-200/80 bg-white text-neutral-500">
-          <CheckCircleIcon size={20} />
-        </span>
-        <p className="text-[14px] font-medium text-neutral-900">
-          当前没有待处理的拆分草案
-        </p>
-        <p className="mx-auto mt-1.5 max-w-lg text-[13px] text-neutral-500">
-          先连接代码平台并登记 Issue 仓库，再从任务编排导入需求。Agent
-          派发、CI、PR/MR 审查和合并卡口属于后续阶段。
-        </p>
-      </section>
+      <EmptyState
+        icon={<CheckCircleIcon size={20} />}
+        title="当前没有待处理的拆分草案"
+        description={
+          <>
+            先连接代码平台并登记 Issue 仓库，再从任务编排导入需求。Agent
+            派发、CI、PR/MR 审查和合并卡口属于后续阶段。
+          </>
+        }
+      />
     </PageContainer>
   )
 }
