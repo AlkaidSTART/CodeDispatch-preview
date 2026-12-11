@@ -116,4 +116,19 @@ A task is **not complete** until tests are written/updated and all checks pass w
 3. **Create Plan** → Write the plan in `changes/<YYYY-MM-DD>-<slug>/plan.md`.
 4. **Implement by Plan** → Follow `plan.md` strictly; confirm any deviation with the user and update the plan before proceeding.
 5. **Test & Lint** → Add tests and run test suites, type-checks, linters, and builds until there are zero errors.
-6. **Write Back Status** → Update task checkboxes, status, and verification results in `plan.md`, then report the delivery to the user.
+6. **Write Back Status** → Update task checkboxes, status, and verification results in `plan.md`.
+7. **Self-Commit** → Commit only the current task's changes with a Conventional Commit message, then report the delivery and commit hash to the user.
+
+---
+
+## 7. Mandatory Self-Commit
+
+After a development task is complete, all required checks pass with zero errors, and the task `plan.md` has been updated, the agent **must create a Git commit before reporting delivery**.
+
+- **Commit Scope**: Include only files changed by the current task. Never commit unrelated pre-existing staged, unstaged, or untracked changes.
+- **Commit Timing**: Commit only after implementation, testing, verification, and plan status write-back are complete.
+- **Commit Message**: Use Conventional Commits and keep the header at or below 100 characters.
+- **No Push by Default**: Do not push, open a pull request, or mutate the remote unless the user explicitly requests it.
+- **No Validation Bypass**: Never use `--no-verify`, disable hooks, or otherwise bypass lint, test, or commit-message validation.
+- **Failure Handling**: If the commit fails, fix the cause and retry. If a successful commit cannot be created, report the task as not fully delivered instead of claiming completion.
+- **No Changes**: If the completed task produced no repository changes, no empty commit is required.
