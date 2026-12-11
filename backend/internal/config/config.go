@@ -11,15 +11,21 @@ import (
 
 // Config holds all application configuration loaded from environment variables.
 type Config struct {
-	Server   ServerConfig
-	Database DatabaseConfig
-	Redis    RedisConfig
-	GitLab   GitLabConfig
-	GitHub   OAuthProviderConfig
-	Gitee    OAuthProviderConfig
-	Auth     AuthConfig
-	LLM      LLMConfig
-	Policy   PolicyConfig
+	Server    ServerConfig
+	Database  DatabaseConfig
+	Redis     RedisConfig
+	GitLab    GitLabConfig
+	GitHub    OAuthProviderConfig
+	Gitee     OAuthProviderConfig
+	Auth      AuthConfig
+	LLM       LLMConfig
+	Policy    PolicyConfig
+	IssueSync IssueStateSyncConfig
+}
+
+type IssueStateSyncConfig struct {
+	Interval  time.Duration
+	BatchSize int
 }
 
 type PolicyConfig struct {
@@ -129,6 +135,10 @@ func Load() *Config {
 			MaxConcurrentRuns: getInt("RUN_MAX_CONCURRENT", 2),
 			RunTimeoutSeconds: getInt("RUN_TIMEOUT_SECONDS", 900),
 			AutoRetryCount:    getInt("RUN_AUTO_RETRY_COUNT", 2),
+		},
+		IssueSync: IssueStateSyncConfig{
+			Interval:  getDuration("ISSUE_STATE_SYNC_INTERVAL", 10*time.Minute),
+			BatchSize: getInt("ISSUE_STATE_SYNC_BATCH_SIZE", 50),
 		},
 	}
 }

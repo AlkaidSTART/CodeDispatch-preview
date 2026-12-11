@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 
 	"codedispatch-preview/internal/auth"
@@ -279,6 +280,40 @@ func (h *ProviderAPI) ListRepositoryPullRequests(c *gin.Context) {
 	}
 	item, err := h.app.ListRepositoryPullRequests(c.Request.Context(), c.Param("repoId"), page, perPage)
 	if respondProviderOperationError(c, err, "读取仓库 PR/MR 失败", "仓库不存在") {
+		return
+	}
+	response.OK(c, item)
+}
+
+func (h *ProviderAPI) GetRepositoryIssueDetail(c *gin.Context) {
+	number, err := strconv.Atoi(c.Param("number"))
+	if err != nil || number < 1 {
+		response.BadRequest(c, "Issue 编号无效")
+		return
+	}
+	item, err := h.app.GetRepositoryIssueDetail(c.Request.Context(), c.Param("repoId"), number)
+	if respondProviderOperationError(c, err, "读取 Issue 详情失败", "仓库或 Issue 不存在") {
+		return
+	}
+	response.OK(c, item)
+}
+
+func (h *ProviderAPI) GetRepositoryPullRequestDetail(c *gin.Context) {
+	number, err := strconv.Atoi(c.Param("number"))
+	if err != nil || number < 1 {
+		response.BadRequest(c, "PR/MR 编号无效")
+		return
+	}
+	item, err := h.app.GetRepositoryPullRequestDetail(c.Request.Context(), c.Param("repoId"), number)
+	if respondProviderOperationError(c, err, "读取 PR/MR 详情失败", "仓库或 PR/MR 不存在") {
+		return
+	}
+	response.OK(c, item)
+}
+
+func (h *ProviderAPI) GetIssueSourceDetail(c *gin.Context) {
+	item, err := h.app.GetIssueSourceDetail(c.Request.Context(), c.Param("issueId"))
+	if respondProviderOperationError(c, err, "读取来源 Issue 详情失败", "任务不存在") {
 		return
 	}
 	response.OK(c, item)

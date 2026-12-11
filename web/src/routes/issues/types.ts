@@ -9,6 +9,10 @@ export interface Issue {
   issue_iid: number
   title: string
   web_url: string
+  state: string
+  state_reason?: string
+  source_updated_at?: string
+  source_synced_at?: string
   status: string
 }
 
@@ -48,8 +52,18 @@ export interface IssuePlan {
   title: string
   description: string
   web_url: string
+  state: string
+  state_reason?: string
+  source_updated_at?: string
+  source_synced_at?: string
   status: string
   workflow_revision: number
   updated_at: string
   subtasks: WorkflowTask[]
+}
+
+export interface IssueStateSyncResult {
+  checked: number
+  updated: number
+  failed: number
 }

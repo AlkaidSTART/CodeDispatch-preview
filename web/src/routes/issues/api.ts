@@ -4,6 +4,7 @@ import type {
   ImportIssueInput,
   Issue,
   IssuePlan,
+  IssueStateSyncResult,
   PageData,
   Provider,
   Repository,
@@ -74,6 +75,27 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 export function fetchIssuePlan(issueId: string): Promise<IssuePlan> {
   return request<IssuePlan>(`/issues/${encodeURIComponent(issueId)}`)
+}
+
+export function fetchIssueSourceDetail(
+  issueId: string,
+): Promise<import('../repos/types').RepositoryIssueDetail> {
+  return request<import('../repos/types').RepositoryIssueDetail>(
+    `/issues/${encodeURIComponent(issueId)}/source`,
+  )
+}
+
+export function refreshIssueStates(limit = 50): Promise<IssueStateSyncResult> {
+  return request<IssueStateSyncResult>(`/issues/refresh-state?limit=${limit}`, {
+    method: 'POST',
+  })
+}
+
+export function refreshIssueState(issueId: string): Promise<IssuePlan> {
+  return request<IssuePlan>(
+    `/issues/${encodeURIComponent(issueId)}/refresh-state`,
+    { method: 'POST' },
+  )
 }
 
 export async function fetchWorkflowRepositories(): Promise<Repository[]> {

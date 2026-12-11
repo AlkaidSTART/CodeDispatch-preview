@@ -21,7 +21,7 @@ func TestProviderParsesGitHubProjectAndIssue(t *testing.T) {
 		case "/repos/owner/repo":
 			_, _ = w.Write([]byte(`{"id":987,"full_name":"owner/repo","name":"repo","html_url":"https://github.com/owner/repo","clone_url":"https://github.com/owner/repo.git","default_branch":"main"}`))
 		case "/repos/owner/repo/issues/17":
-			_, _ = w.Write([]byte(`{"number":17,"title":"Fix issue","body":"Details","state":"open","html_url":"https://github.com/owner/repo/issues/17"}`))
+			_, _ = w.Write([]byte(`{"number":17,"title":"Fix issue","body":"Details","state":"closed","state_reason":"completed","html_url":"https://github.com/owner/repo/issues/17","updated_at":"2026-12-11T08:00:00Z"}`))
 		default:
 			http.NotFound(w, r)
 		}
@@ -39,7 +39,7 @@ func TestProviderParsesGitHubProjectAndIssue(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if issue.Number != 17 || issue.Body != "Details" || issue.WebURL != "https://github.com/owner/repo/issues/17" {
+	if issue.Number != 17 || issue.Body != "Details" || issue.State != "closed" || issue.StateReason != "completed" || issue.UpdatedAt.IsZero() || issue.WebURL != "https://github.com/owner/repo/issues/17" {
 		t.Fatalf("issue=%+v", issue)
 	}
 }

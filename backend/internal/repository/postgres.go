@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"codedispatch-preview/internal/auth"
 	"codedispatch-preview/internal/model"
@@ -248,6 +249,28 @@ func (p *Postgres) repositoryByID(ctx context.Context, id string) (model.Reposit
 
 type rowScanner interface{ Scan(...any) error }
 
+const issuePlanSelectColumns = `id, COALESCE(owner_id, ''), provider, project_path, provider_project_id, issue_iid, title, description, gitlab_state, source_state_reason, source_updated_at, source_synced_at, web_url, status, workflow_revision, created_at, updated_at`
+
+func scanIssuePlan(row rowScanner) (model.IssuePlan, error) {
+	var item model.IssuePlan
+	var sourceReason string
+	var sourceUpdated, sourceSynced sql.NullTime
+	err := row.Scan(&item.ID, &item.OwnerID, &item.Provider, &item.ProjectPath, &item.ProviderProjectID, &item.IssueIID, &item.Title, &item.Description, &item.GitLabState, &sourceReason, &sourceUpdated, &sourceSynced, &item.WebURL, &item.Status, &item.WorkflowRevision, &item.CreatedAt, &item.UpdatedAt)
+	if err != nil {
+		return model.IssuePlan{}, err
+	}
+	item.StateReason = sourceReason
+	if sourceUpdated.Valid {
+		value := sourceUpdated.Time
+		item.SourceUpdatedAt = &value
+	}
+	if sourceSynced.Valid {
+		value := sourceSynced.Time
+		item.SourceSyncedAt = &value
+	}
+	return item, nil
+}
+
 func scanRepository(row rowScanner) (model.Repository, error) {
 	var repo model.Repository
 	var techStack []byte
@@ -303,15 +326,15 @@ func (p *Postgres) listIssuePlans(ctx context.Context, ownerID, providerName, st
 	if err := p.claimLegacyRows(ctx, ownerID); err != nil {
 		return nil, err
 	}
-	rows, err := p.db.QueryContext(ctx, `SELECT id, COALESCE(owner_id, ''), provider, project_path, provider_project_id, issue_iid, title, description, gitlab_state, web_url, status, workflow_revision, created_at, updated_at FROM issue_plans WHERE owner_id=$1 AND ($2 = '' OR provider = $2) AND ($3 = '' OR status = $3) ORDER BY updated_at DESC, created_at DESC LIMIT $4 OFFSET $5`, ownerID, providerName, status, limit, offset)
+	rows, err := p.db.QueryContext(ctx, `SELECT `+issuePlanSelectColumns+` FROM issue_plans WHERE owner_id=$1 AND ($2 = '' OR provider = $2) AND ($3 = '' OR status = $3) ORDER BY updated_at DESC, created_at DESC LIMIT $4 OFFSET $5`, ownerID, providerName, status, limit, offset)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	result := make([]model.IssuePlan, 0)
 	for rows.Next() {
-		var item model.IssuePlan
-		if err := rows.Scan(&item.ID, &item.OwnerID, &item.Provider, &item.ProjectPath, &item.ProviderProjectID, &item.IssueIID, &item.Title, &item.Description, &item.GitLabState, &item.WebURL, &item.Status, &item.WorkflowRevision, &item.CreatedAt, &item.UpdatedAt); err != nil {
+		item, err := scanIssuePlan(rows)
+		if err != nil {
 			return nil, err
 		}
 		item.Subtasks = []model.Subtask{}
@@ -334,9 +357,7 @@ func (p *Postgres) GetIssuePlan(ctx context.Context, ownerID, id string) (model.
 	if err := p.claimLegacyRows(ctx, ownerID); err != nil {
 		return model.IssuePlan{}, err
 	}
-	var item model.IssuePlan
-	err := p.db.QueryRowContext(ctx, `SELECT id, COALESCE(owner_id, ''), provider, project_path, provider_project_id, issue_iid, title, description, gitlab_state, web_url, status, workflow_revision, created_at, updated_at FROM issue_plans WHERE owner_id=$2 AND id = $1`, id, ownerID).
-		Scan(&item.ID, &item.OwnerID, &item.Provider, &item.ProjectPath, &item.ProviderProjectID, &item.IssueIID, &item.Title, &item.Description, &item.GitLabState, &item.WebURL, &item.Status, &item.WorkflowRevision, &item.CreatedAt, &item.UpdatedAt)
+	item, err := scanIssuePlan(p.db.QueryRowContext(ctx, `SELECT `+issuePlanSelectColumns+` FROM issue_plans WHERE owner_id=$2 AND id = $1`, id, ownerID))
 	if errors.Is(err, sql.ErrNoRows) {
 		return model.IssuePlan{}, ErrNotFound
 	}
@@ -473,8 +494,12 @@ func (p *Postgres) ImportIssue(ctx context.Context, item model.IssuePlan) (model
 	if item.OwnerID != "" {
 		ownerID = item.OwnerID
 	}
+	if item.SourceSyncedAt == nil {
+		now := time.Now().UTC()
+		item.SourceSyncedAt = &now
+	}
 	var id string
-	err := p.db.QueryRowContext(ctx, `INSERT INTO issue_plans(id, owner_id, provider, project_path, provider_project_id, issue_iid, title, description, gitlab_state, web_url, status) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) ON CONFLICT DO NOTHING RETURNING id`, item.ID, ownerID, item.Provider, item.ProjectPath, item.ProviderProjectID, item.IssueIID, item.Title, item.Description, item.GitLabState, item.WebURL, item.Status).Scan(&id)
+	err := p.db.QueryRowContext(ctx, `INSERT INTO issue_plans(id, owner_id, provider, project_path, provider_project_id, issue_iid, title, description, gitlab_state, source_state_reason, source_updated_at, source_synced_at, web_url, status) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) ON CONFLICT DO NOTHING RETURNING id`, item.ID, ownerID, item.Provider, item.ProjectPath, item.ProviderProjectID, item.IssueIID, item.Title, item.Description, item.GitLabState, item.StateReason, item.SourceUpdatedAt, item.SourceSyncedAt, item.WebURL, item.Status).Scan(&id)
 	created := err == nil
 	if errors.Is(err, sql.ErrNoRows) {
 		err = p.db.QueryRowContext(ctx, `SELECT id FROM issue_plans WHERE owner_id=$1 AND provider=$2 AND provider_project_id=$3 AND issue_iid=$4 ORDER BY updated_at DESC LIMIT 1`, item.OwnerID, item.Provider, item.ProviderProjectID, item.IssueIID).Scan(&id)
@@ -487,8 +512,7 @@ func (p *Postgres) ImportIssue(ctx context.Context, item model.IssuePlan) (model
 }
 
 func (p *Postgres) getIssuePlanByID(ctx context.Context, ownerID, id string) (model.IssuePlan, error) {
-	var item model.IssuePlan
-	err := p.db.QueryRowContext(ctx, `SELECT id, COALESCE(owner_id, ''), provider, project_path, provider_project_id, issue_iid, title, description, gitlab_state, web_url, status, workflow_revision, created_at, updated_at FROM issue_plans WHERE owner_id=$1 AND id=$2`, ownerID, id).Scan(&item.ID, &item.OwnerID, &item.Provider, &item.ProjectPath, &item.ProviderProjectID, &item.IssueIID, &item.Title, &item.Description, &item.GitLabState, &item.WebURL, &item.Status, &item.WorkflowRevision, &item.CreatedAt, &item.UpdatedAt)
+	item, err := scanIssuePlan(p.db.QueryRowContext(ctx, `SELECT `+issuePlanSelectColumns+` FROM issue_plans WHERE owner_id=$1 AND id=$2`, ownerID, id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return model.IssuePlan{}, ErrNotFound
 	}
@@ -497,6 +521,53 @@ func (p *Postgres) getIssuePlanByID(ctx context.Context, ownerID, id string) (mo
 	}
 	item.Subtasks, err = p.listSubtasks(ctx, item.ID)
 	return item, err
+}
+
+func (p *Postgres) UpdateIssueSource(ctx context.Context, ownerID, id, state, stateReason string, sourceUpdatedAt, syncedAt time.Time) (model.IssuePlan, error) {
+	if ownerID == "" || id == "" {
+		return model.IssuePlan{}, ErrInvalid
+	}
+	var sourceUpdated any
+	if !sourceUpdatedAt.IsZero() {
+		sourceUpdated = sourceUpdatedAt
+	}
+	result, err := p.db.ExecContext(ctx, `UPDATE issue_plans SET gitlab_state=$3, source_state_reason=$4, source_updated_at=$5, source_synced_at=$6 WHERE owner_id=$1 AND id=$2`, ownerID, id, state, stateReason, sourceUpdated, syncedAt)
+	if err != nil {
+		return model.IssuePlan{}, err
+	}
+	count, err := result.RowsAffected()
+	if err != nil {
+		return model.IssuePlan{}, err
+	}
+	if count == 0 {
+		return model.IssuePlan{}, ErrNotFound
+	}
+	return p.getIssuePlanByID(ctx, ownerID, id)
+}
+
+func (p *Postgres) ListIssuePlansForSourceSync(ctx context.Context, ownerID string, staleBefore time.Time, limit int) ([]model.IssuePlan, error) {
+	if limit < 1 || limit > 500 {
+		return nil, ErrInvalid
+	}
+	if ownerID != "" {
+		if err := p.claimLegacyRows(ctx, ownerID); err != nil {
+			return nil, err
+		}
+	}
+	rows, err := p.db.QueryContext(ctx, `SELECT `+issuePlanSelectColumns+` FROM issue_plans WHERE ($1 = '' OR owner_id=$1) AND status NOT IN ('COMPLETED', 'CANCELLED') AND (source_synced_at IS NULL OR source_synced_at < $2) ORDER BY source_synced_at NULLS FIRST, updated_at ASC LIMIT $3`, ownerID, staleBefore, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := make([]model.IssuePlan, 0)
+	for rows.Next() {
+		item, err := scanIssuePlan(rows)
+		if err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	return items, rows.Err()
 }
 
 func (p *Postgres) InboxSummary(ctx context.Context, ownerID string) (model.InboxSummary, error) {

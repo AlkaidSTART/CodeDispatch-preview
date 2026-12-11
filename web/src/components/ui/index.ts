@@ -1,5 +1,7 @@
 export { Button } from './Button'
 export { Dialog } from './Dialog'
+export { Drawer } from './Drawer'
 export { EmptyState } from './EmptyState'
 export { Field } from './Field'
+export { MarkdownContent } from './MarkdownContent'
 export { Notice } from './Notice'

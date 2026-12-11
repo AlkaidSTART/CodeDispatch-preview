@@ -173,6 +173,15 @@ func (p fixedProvider) ListIssues(context.Context, provider.Token, string, int, 
 func (p fixedProvider) ListPullRequests(context.Context, provider.Token, string, int, int) ([]provider.PullRequest, bool, error) {
 	return nil, false, provider.ErrUnavailable
 }
+func (p fixedProvider) GetPullRequest(context.Context, provider.Token, string, int) (provider.PullRequest, error) {
+	return provider.PullRequest{}, provider.ErrUnavailable
+}
+func (p fixedProvider) ListIssueComments(context.Context, provider.Token, string, int) ([]provider.Comment, error) {
+	return nil, provider.ErrUnavailable
+}
+func (p fixedProvider) ListPullRequestComments(context.Context, provider.Token, string, int) ([]provider.Comment, error) {
+	return nil, provider.ErrUnavailable
+}
 
 func TestRegisterAndLoginUseBcryptSessions(t *testing.T) {
 	store := newMemoryStore()

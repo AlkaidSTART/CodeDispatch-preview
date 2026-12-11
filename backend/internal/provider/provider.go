@@ -26,14 +26,27 @@ type Token struct {
 }
 type Project struct{ ID, Path, Name, WebURL, CloneURL, DefaultBranch, Description string }
 type Issue struct {
-	Number                             int
-	Title, Body, State, WebURL, Author string
-	UpdatedAt                          time.Time
+	Number                                          int
+	Title, Body, State, StateReason, WebURL, Author string
+	Labels                                          []string
+	CreatedAt                                       time.Time
+	UpdatedAt                                       time.Time
 }
 type PullRequest struct {
-	Number                       int
-	Title, State, WebURL, Author string
-	UpdatedAt                    time.Time
+	Number                             int
+	Title, Body, State, WebURL, Author string
+	SourceBranch, TargetBranch         string
+	Draft                              bool
+	Labels                             []string
+	CreatedAt                          time.Time
+	UpdatedAt                          time.Time
+}
+type Comment struct {
+	ID        string
+	Author    string
+	Body      string
+	CreatedAt time.Time
+	UpdatedAt time.Time
 }
 
 type Client interface {
@@ -46,8 +59,11 @@ type Client interface {
 	ListProjects(context.Context, Token) ([]Project, error)
 	GetProject(context.Context, Token, string) (Project, error)
 	GetIssue(context.Context, Token, string, int) (Issue, error)
+	GetPullRequest(context.Context, Token, string, int) (PullRequest, error)
 	ListIssues(context.Context, Token, string, int, int) ([]Issue, bool, error)
 	ListPullRequests(context.Context, Token, string, int, int) ([]PullRequest, bool, error)
+	ListIssueComments(context.Context, Token, string, int) ([]Comment, error)
+	ListPullRequestComments(context.Context, Token, string, int) ([]Comment, error)
 }
 
 type projectPayload struct {
@@ -64,15 +80,18 @@ type projectPayload struct {
 }
 
 type issuePayload struct {
-	Number      int       `json:"number"`
-	IID         int       `json:"iid"`
-	Title       string    `json:"title"`
-	Body        string    `json:"body"`
-	Description string    `json:"description"`
-	State       string    `json:"state"`
-	WebURL      string    `json:"web_url"`
-	HTMLURL     string    `json:"html_url"`
-	UpdatedAt   time.Time `json:"updated_at"`
+	Number      int             `json:"number"`
+	IID         int             `json:"iid"`
+	Title       string          `json:"title"`
+	Body        string          `json:"body"`
+	Description string          `json:"description"`
+	State       string          `json:"state"`
+	StateReason string          `json:"state_reason"`
+	WebURL      string          `json:"web_url"`
+	HTMLURL     string          `json:"html_url"`
+	Labels      json.RawMessage `json:"labels"`
+	CreatedAt   time.Time       `json:"created_at"`
+	UpdatedAt   time.Time       `json:"updated_at"`
 	User        struct {
 		Login string `json:"login"`
 	} `json:"user"`
@@ -83,18 +102,48 @@ type issuePayload struct {
 }
 
 type pullRequestPayload struct {
-	Number    int       `json:"number"`
-	IID       int       `json:"iid"`
-	Title     string    `json:"title"`
-	State     string    `json:"state"`
-	WebURL    string    `json:"web_url"`
-	HTMLURL   string    `json:"html_url"`
-	UpdatedAt time.Time `json:"updated_at"`
-	User      struct {
+	Number         int             `json:"number"`
+	IID            int             `json:"iid"`
+	Title          string          `json:"title"`
+	Body           string          `json:"body"`
+	Description    string          `json:"description"`
+	State          string          `json:"state"`
+	WebURL         string          `json:"web_url"`
+	HTMLURL        string          `json:"html_url"`
+	Labels         json.RawMessage `json:"labels"`
+	SourceBranch   string          `json:"source_branch"`
+	TargetBranch   string          `json:"target_branch"`
+	Draft          bool            `json:"draft"`
+	WorkInProgress bool            `json:"work_in_progress"`
+	CreatedAt      time.Time       `json:"created_at"`
+	UpdatedAt      time.Time       `json:"updated_at"`
+	Head           struct {
+		Ref string `json:"ref"`
+	} `json:"head"`
+	Base struct {
+		Ref string `json:"ref"`
+	} `json:"base"`
+	User struct {
 		Login string `json:"login"`
 	} `json:"user"`
 	Author struct {
 		Username string `json:"username"`
+	} `json:"author"`
+}
+
+type commentPayload struct {
+	ID        json.RawMessage `json:"id"`
+	Body      string          `json:"body"`
+	System    bool            `json:"system"`
+	CreatedAt time.Time       `json:"created_at"`
+	UpdatedAt time.Time       `json:"updated_at"`
+	User      struct {
+		Login string `json:"login"`
+		Name  string `json:"name"`
+	} `json:"user"`
+	Author struct {
+		Username string `json:"username"`
+		Name     string `json:"name"`
 	} `json:"author"`
 }
 
@@ -408,6 +457,75 @@ func (c *client) ListPullRequests(ctx context.Context, token Token, path string,
 	return items, len(raw) == perPage, nil
 }
 
+func (c *client) GetPullRequest(ctx context.Context, token Token, path string, number int) (PullRequest, error) {
+	if !validProjectPath(path) || number < 1 {
+		return PullRequest{}, ErrInvalid
+	}
+	var endpoint string
+	switch c.name {
+	case "gitlab":
+		endpoint = fmt.Sprintf("/api/v4/projects/%s/merge_requests/%d", url.PathEscape(path), number)
+	case "github", "gitee":
+		endpoint = fmt.Sprintf("/repos/%s/pulls/%d", escapePath(path), number)
+	default:
+		return PullRequest{}, ErrInvalid
+	}
+	var raw pullRequestPayload
+	if err := c.get(ctx, token, endpoint, &raw); err != nil {
+		return PullRequest{}, err
+	}
+	return normalizePullRequest(raw), nil
+}
+
+func (c *client) ListIssueComments(ctx context.Context, token Token, path string, number int) ([]Comment, error) {
+	if !validProjectPath(path) || number < 1 {
+		return nil, ErrInvalid
+	}
+	var endpoint string
+	switch c.name {
+	case "gitlab":
+		endpoint = fmt.Sprintf("/api/v4/projects/%s/issues/%d/notes?per_page=100&sort=asc", url.PathEscape(path), number)
+	case "github", "gitee":
+		endpoint = fmt.Sprintf("/repos/%s/issues/%d/comments?per_page=100", escapePath(path), number)
+	default:
+		return nil, ErrInvalid
+	}
+	return c.fetchComments(ctx, token, endpoint)
+}
+
+func (c *client) ListPullRequestComments(ctx context.Context, token Token, path string, number int) ([]Comment, error) {
+	if !validProjectPath(path) || number < 1 {
+		return nil, ErrInvalid
+	}
+	var endpoint string
+	switch c.name {
+	case "gitlab":
+		endpoint = fmt.Sprintf("/api/v4/projects/%s/merge_requests/%d/notes?per_page=100&sort=asc", url.PathEscape(path), number)
+	case "github":
+		endpoint = fmt.Sprintf("/repos/%s/issues/%d/comments?per_page=100", escapePath(path), number)
+	case "gitee":
+		endpoint = fmt.Sprintf("/repos/%s/pulls/%d/comments?per_page=100", escapePath(path), number)
+	default:
+		return nil, ErrInvalid
+	}
+	return c.fetchComments(ctx, token, endpoint)
+}
+
+func (c *client) fetchComments(ctx context.Context, token Token, endpoint string) ([]Comment, error) {
+	var raw []commentPayload
+	if err := c.get(ctx, token, endpoint, &raw); err != nil {
+		return nil, err
+	}
+	items := make([]Comment, 0, len(raw))
+	for _, item := range raw {
+		if item.System {
+			continue
+		}
+		items = append(items, normalizeComment(item))
+	}
+	return items, nil
+}
+
 func normalizeIssue(raw issuePayload) Issue {
 	if raw.Number == 0 {
 		raw.Number = raw.IID
@@ -422,12 +540,26 @@ func normalizeIssue(raw issuePayload) Issue {
 	if author == "" {
 		author = raw.User.Login
 	}
-	return Issue{Number: raw.Number, Title: raw.Title, Body: raw.Body, State: raw.State, WebURL: raw.WebURL, Author: author, UpdatedAt: raw.UpdatedAt}
+	return Issue{
+		Number:      raw.Number,
+		Title:       raw.Title,
+		Body:        raw.Body,
+		State:       raw.State,
+		StateReason: raw.StateReason,
+		WebURL:      raw.WebURL,
+		Author:      author,
+		Labels:      parseLabels(raw.Labels),
+		CreatedAt:   raw.CreatedAt,
+		UpdatedAt:   raw.UpdatedAt,
+	}
 }
 
 func normalizePullRequest(raw pullRequestPayload) PullRequest {
 	if raw.Number == 0 {
 		raw.Number = raw.IID
+	}
+	if raw.Body == "" {
+		raw.Body = raw.Description
 	}
 	if raw.WebURL == "" {
 		raw.WebURL = raw.HTMLURL
@@ -436,7 +568,89 @@ func normalizePullRequest(raw pullRequestPayload) PullRequest {
 	if author == "" {
 		author = raw.User.Login
 	}
-	return PullRequest{Number: raw.Number, Title: raw.Title, State: raw.State, WebURL: raw.WebURL, Author: author, UpdatedAt: raw.UpdatedAt}
+	sourceBranch := raw.SourceBranch
+	if sourceBranch == "" {
+		sourceBranch = raw.Head.Ref
+	}
+	targetBranch := raw.TargetBranch
+	if targetBranch == "" {
+		targetBranch = raw.Base.Ref
+	}
+	return PullRequest{
+		Number:       raw.Number,
+		Title:        raw.Title,
+		Body:         raw.Body,
+		State:        raw.State,
+		WebURL:       raw.WebURL,
+		Author:       author,
+		SourceBranch: sourceBranch,
+		TargetBranch: targetBranch,
+		Draft:        raw.Draft || raw.WorkInProgress,
+		Labels:       parseLabels(raw.Labels),
+		CreatedAt:    raw.CreatedAt,
+		UpdatedAt:    raw.UpdatedAt,
+	}
+}
+
+func normalizeComment(raw commentPayload) Comment {
+	id := ""
+	if json.Unmarshal(raw.ID, &id) != nil {
+		var number int64
+		_ = json.Unmarshal(raw.ID, &number)
+		if number != 0 {
+			id = fmt.Sprint(number)
+		}
+	}
+	author := raw.Author.Username
+	if author == "" {
+		author = raw.Author.Name
+	}
+	if author == "" {
+		author = raw.User.Login
+	}
+	if author == "" {
+		author = raw.User.Name
+	}
+	updatedAt := raw.UpdatedAt
+	if updatedAt.IsZero() {
+		updatedAt = raw.CreatedAt
+	}
+	return Comment{
+		ID:        id,
+		Author:    author,
+		Body:      raw.Body,
+		CreatedAt: raw.CreatedAt,
+		UpdatedAt: updatedAt,
+	}
+}
+
+func parseLabels(raw json.RawMessage) []string {
+	if len(raw) == 0 || string(raw) == "null" {
+		return []string{}
+	}
+	var names []string
+	if err := json.Unmarshal(raw, &names); err == nil {
+		result := make([]string, 0, len(names))
+		for _, name := range names {
+			if trimmed := strings.TrimSpace(name); trimmed != "" {
+				result = append(result, trimmed)
+			}
+		}
+		return result
+	}
+	var objects []struct {
+		Name string `json:"name"`
+	}
+	if err := json.Unmarshal(raw, &objects); err == nil {
+		result := make([]string, 0, len(objects))
+		for _, item := range objects {
+			if trimmed := strings.TrimSpace(item.Name); trimmed != "" {
+				result = append(result, trimmed)
+			}
+		}
+		return result
+	}
+	return []string{}
 }
 
 func validPage(page, perPage int) bool {

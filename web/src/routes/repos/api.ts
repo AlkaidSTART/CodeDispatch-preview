@@ -4,8 +4,10 @@ import type {
   CandidateRow,
   Provider,
   Repository,
+  RepositoryIssueDetail,
   RepositoryIssueImportResult,
   RepositoryIssuePage,
+  RepositoryPullRequestDetail,
   RepositoryPullRequestPage,
 } from './types'
 
@@ -122,6 +124,24 @@ export function fetchRepositoryPullRequests(
 ): Promise<RepositoryPullRequestPage> {
   return repositoryRequest<RepositoryPullRequestPage>(
     `/repos/${encodeURIComponent(repositoryId)}/pulls?page=${page}&per_page=${perPage}`,
+  )
+}
+
+export function fetchRepositoryIssueDetail(
+  repositoryId: string,
+  issueNumber: number,
+): Promise<RepositoryIssueDetail> {
+  return repositoryRequest<RepositoryIssueDetail>(
+    `/repos/${encodeURIComponent(repositoryId)}/issues/${issueNumber}`,
+  )
+}
+
+export function fetchRepositoryPullRequestDetail(
+  repositoryId: string,
+  pullNumber: number,
+): Promise<RepositoryPullRequestDetail> {
+  return repositoryRequest<RepositoryPullRequestDetail>(
+    `/repos/${encodeURIComponent(repositoryId)}/pulls/${pullNumber}`,
   )
 }
 

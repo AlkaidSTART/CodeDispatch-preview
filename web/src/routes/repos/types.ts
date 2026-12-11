@@ -75,7 +75,48 @@ export interface RepositoryPullRequestPage {
   has_more: boolean
 }
 
+export interface RepositoryComment {
+  id: string
+  author: string
+  body: string
+  created_at: string
+  updated_at: string
+}
+
+export interface RepositoryIssueDetail {
+  number: number
+  title: string
+  body: string
+  state: string
+  author: string
+  labels: string[]
+  web_url: string
+  created_at: string
+  updated_at: string
+  imported: boolean
+  issue_plan_id?: string
+  live_sync_failed?: boolean
+  comments: RepositoryComment[]
+}
+
+export interface RepositoryPullRequestDetail {
+  number: number
+  title: string
+  body: string
+  state: string
+  author: string
+  labels: string[]
+  source_branch: string
+  target_branch: string
+  draft: boolean
+  web_url: string
+  created_at: string
+  updated_at: string
+  comments: RepositoryComment[]
+}
+
 export interface RepositoryIssueImportResult {
+  items?: Array<{ id: string; issue_iid: number }>
   created: number
   updated: number
 }

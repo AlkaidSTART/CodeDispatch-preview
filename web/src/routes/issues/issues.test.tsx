@@ -21,6 +21,12 @@ test('scans and registers selected GitHub Issues from an issue repository', asyn
     .spyOn(globalThis, 'fetch')
     .mockImplementation(async (input, init) => {
       const url = String(input)
+      if (url.includes('/issues/refresh-state') && init?.method === 'POST') {
+        return Response.json({
+          code: 0,
+          data: { checked: 0, updated: 0, failed: 0 },
+        })
+      }
       if (
         url.endsWith('/repos/repo-1/issues/import') &&
         init?.method === 'POST'
@@ -121,8 +127,14 @@ test('truncates long paths/titles with tooltips and constrains modal height', as
   const longTitle =
     'Support multi-region cross-platform workflow orchestration without horizontal overflow in narrow containers'
 
-  vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
     const url = String(input)
+    if (url.includes('/issues/refresh-state') && init?.method === 'POST') {
+      return Response.json({
+        code: 0,
+        data: { checked: 0, updated: 0, failed: 0 },
+      })
+    }
     if (url.endsWith('/issues')) {
       return Response.json({
         code: 0,
@@ -135,6 +147,7 @@ test('truncates long paths/titles with tooltips and constrains modal height', as
               issue_iid: 404,
               title: longTitle,
               web_url: 'https://gitlab.example/issues/404',
+              state: 'open',
               status: 'DRAFT',
             },
           ],
@@ -159,6 +172,8 @@ test('truncates long paths/titles with tooltips and constrains modal height', as
   const titleEl = screen.getByText(longTitle)
   expect(titleEl).toHaveClass('truncate')
   expect(titleEl).toHaveAttribute('title', longTitle)
+  expect(screen.getByText('Issue：开放')).toBeInTheDocument()
+  expect(screen.getByText('编排：待拆分')).toBeInTheDocument()
 
   const mainEl = screen.getByRole('main')
   expect(mainEl).toHaveClass('min-w-0', 'overflow-x-hidden')

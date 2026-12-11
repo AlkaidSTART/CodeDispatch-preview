@@ -53,6 +53,12 @@ func main() {
 	store := repository.NewPostgres(db, cfg.Auth.LegacyDataOwnerGitLabUserID)
 	gitlab := service.NewGitLabClient(cfg.GitLab.BaseURL, cfg.GitLab.AdminToken)
 	app := service.New(store, gitlab, cfg)
+	syncCtx, syncCancel := context.WithCancel(context.Background())
+	syncDone := make(chan struct{})
+	go func() {
+		defer close(syncDone)
+		runIssueStateSync(syncCtx, app, logger, cfg.IssueSync.Interval, cfg.IssueSync.BatchSize)
+	}()
 
 	engine := router.New(cfg, logger, app)
 
@@ -84,8 +90,38 @@ func main() {
 		logger.Error("server forced to shutdown", "error", err)
 		os.Exit(1)
 	}
+	syncCancel()
+	<-syncDone
 
 	logger.Info("http server stopped cleanly")
+}
+
+func runIssueStateSync(ctx context.Context, app *service.App, logger *slog.Logger, interval time.Duration, batchSize int) {
+	if interval <= 0 {
+		interval = 10 * time.Minute
+	}
+	if batchSize < 1 || batchSize > 500 {
+		batchSize = 50
+	}
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			runCtx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+			result, err := app.SyncStaleIssueSourceStates(runCtx, batchSize)
+			cancel()
+			if err != nil {
+				logger.Error("sync issue source states", "error", err)
+				continue
+			}
+			if result.Checked > 0 {
+				logger.Info("synced issue source states", "checked", result.Checked, "updated", result.Updated, "failed", result.Failed)
+			}
+		}
+	}
 }
 
 func newLogger(mode string) *slog.Logger {

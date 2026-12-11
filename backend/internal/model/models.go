@@ -77,6 +77,46 @@ type RepositoryPullRequestPage struct {
 	HasMore bool                    `json:"has_more"`
 }
 
+type RepositoryComment struct {
+	ID        string    `json:"id"`
+	Author    string    `json:"author"`
+	Body      string    `json:"body"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+type RepositoryIssueDetail struct {
+	Number         int                 `json:"number"`
+	Title          string              `json:"title"`
+	Body           string              `json:"body"`
+	State          string              `json:"state"`
+	Author         string              `json:"author"`
+	Labels         []string            `json:"labels"`
+	WebURL         string              `json:"web_url"`
+	CreatedAt      time.Time           `json:"created_at"`
+	UpdatedAt      time.Time           `json:"updated_at"`
+	Imported       bool                `json:"imported"`
+	IssuePlanID    string              `json:"issue_plan_id,omitempty"`
+	LiveSyncFailed bool                `json:"live_sync_failed,omitempty"`
+	Comments       []RepositoryComment `json:"comments"`
+}
+
+type RepositoryPullRequestDetail struct {
+	Number       int                 `json:"number"`
+	Title        string              `json:"title"`
+	Body         string              `json:"body"`
+	State        string              `json:"state"`
+	Author       string              `json:"author"`
+	Labels       []string            `json:"labels"`
+	SourceBranch string              `json:"source_branch"`
+	TargetBranch string              `json:"target_branch"`
+	Draft        bool                `json:"draft"`
+	WebURL       string              `json:"web_url"`
+	CreatedAt    time.Time           `json:"created_at"`
+	UpdatedAt    time.Time           `json:"updated_at"`
+	Comments     []RepositoryComment `json:"comments"`
+}
+
 type IssueBatchResult struct {
 	Items   []IssuePlan `json:"items"`
 	Created int         `json:"created"`
@@ -84,21 +124,30 @@ type IssueBatchResult struct {
 }
 
 type IssuePlan struct {
-	ID                string    `json:"id"`
-	OwnerID           string    `json:"-"`
-	Provider          string    `json:"provider"`
-	ProjectPath       string    `json:"project_path"`
-	ProviderProjectID string    `json:"provider_project_id"`
-	IssueIID          int       `json:"issue_iid"`
-	Title             string    `json:"title"`
-	Description       string    `json:"description"`
-	GitLabState       string    `json:"state"`
-	WebURL            string    `json:"web_url"`
-	Status            string    `json:"status"`
-	WorkflowRevision  int       `json:"workflow_revision"`
-	CreatedAt         time.Time `json:"created_at"`
-	UpdatedAt         time.Time `json:"updated_at"`
-	Subtasks          []Subtask `json:"subtasks,omitempty"`
+	ID                string     `json:"id"`
+	OwnerID           string     `json:"-"`
+	Provider          string     `json:"provider"`
+	ProjectPath       string     `json:"project_path"`
+	ProviderProjectID string     `json:"provider_project_id"`
+	IssueIID          int        `json:"issue_iid"`
+	Title             string     `json:"title"`
+	Description       string     `json:"description"`
+	GitLabState       string     `json:"state"`
+	StateReason       string     `json:"state_reason,omitempty"`
+	SourceUpdatedAt   *time.Time `json:"source_updated_at,omitempty"`
+	SourceSyncedAt    *time.Time `json:"source_synced_at,omitempty"`
+	WebURL            string     `json:"web_url"`
+	Status            string     `json:"status"`
+	WorkflowRevision  int        `json:"workflow_revision"`
+	CreatedAt         time.Time  `json:"created_at"`
+	UpdatedAt         time.Time  `json:"updated_at"`
+	Subtasks          []Subtask  `json:"subtasks,omitempty"`
+}
+
+type IssueStateSyncResult struct {
+	Checked int `json:"checked"`
+	Updated int `json:"updated"`
+	Failed  int `json:"failed"`
 }
 
 type Subtask struct {

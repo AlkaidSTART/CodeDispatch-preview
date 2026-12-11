@@ -1,16 +1,24 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link, useParams } from '@tanstack/react-router'
 import {
   ArrowLeftIcon,
   ArrowUpRightIcon,
+  CaretRightIcon,
   GitBranchIcon,
 } from '@phosphor-icons/react'
 import { PageContainer } from '../../../components/layout/PageContainer'
+import {
+  SourceDetailDrawer,
+  type SourceDetailData,
+} from '../../../components/SourceDetailDrawer'
 import { Button, Notice } from '../../../components/ui'
 import {
   fetchRepository,
+  fetchRepositoryIssueDetail,
   fetchRepositoryIssues,
+  fetchRepositoryPullRequestDetail,
   fetchRepositoryPullRequests,
+  importRepositoryIssues,
 } from '../api'
 import {
   formatUpdatedAt,
@@ -39,6 +47,15 @@ export function RepositoryDetailPage() {
   const [loadedRepoId, setLoadedRepoId] = useState<string | null>(null)
   const [loadingMore, setLoadingMore] = useState(false)
   const [error, setError] = useState('')
+  const [drawerOpen, setDrawerOpen] = useState(false)
+  const [drawerKind, setDrawerKind] = useState<'issue' | 'pull'>('issue')
+  const [drawerLoading, setDrawerLoading] = useState(false)
+  const [drawerError, setDrawerError] = useState('')
+  const [drawerDetail, setDrawerDetail] = useState<SourceDetailData | null>(
+    null,
+  )
+  const [importingIssue, setImportingIssue] = useState(false)
+  const detailRequestId = useRef(0)
   const loading = loadedRepoId !== repoId
 
   useEffect(() => {
@@ -125,6 +142,107 @@ export function RepositoryDetailPage() {
       setError(reason instanceof Error ? reason.message : '加载更多 PR/MR 失败')
     } finally {
       setLoadingMore(false)
+    }
+  }
+
+  async function openIssueDetail(issue: RepositoryIssueCandidate) {
+    const requestId = ++detailRequestId.current
+    setDrawerKind('issue')
+    setDrawerOpen(true)
+    setDrawerLoading(true)
+    setDrawerError('')
+    setDrawerDetail({
+      number: issue.number,
+      title: issue.title,
+      body: '',
+      state: issue.state,
+      author: issue.author,
+      labels: [],
+      web_url: issue.web_url,
+      created_at: '',
+      updated_at: issue.updated_at,
+      imported: issue.imported,
+      comments: [],
+    })
+    try {
+      const detail = await fetchRepositoryIssueDetail(repoId, issue.number)
+      if (detailRequestId.current !== requestId) return
+      setDrawerDetail(detail)
+    } catch (reason) {
+      if (detailRequestId.current !== requestId) return
+      setDrawerError(
+        reason instanceof Error ? reason.message : '读取 Issue 详情失败',
+      )
+    } finally {
+      if (detailRequestId.current === requestId) setDrawerLoading(false)
+    }
+  }
+
+  async function openPullDetail(pullRequest: RepositoryPullRequest) {
+    const requestId = ++detailRequestId.current
+    setDrawerKind('pull')
+    setDrawerOpen(true)
+    setDrawerLoading(true)
+    setDrawerError('')
+    setDrawerDetail({
+      number: pullRequest.number,
+      title: pullRequest.title,
+      body: '',
+      state: pullRequest.state,
+      author: pullRequest.author,
+      labels: [],
+      web_url: pullRequest.web_url,
+      created_at: '',
+      updated_at: pullRequest.updated_at,
+      comments: [],
+    })
+    try {
+      const detail = await fetchRepositoryPullRequestDetail(
+        repoId,
+        pullRequest.number,
+      )
+      if (detailRequestId.current !== requestId) return
+      setDrawerDetail(detail)
+    } catch (reason) {
+      if (detailRequestId.current !== requestId) return
+      setDrawerError(
+        reason instanceof Error ? reason.message : '读取 PR/MR 详情失败',
+      )
+    } finally {
+      if (detailRequestId.current === requestId) setDrawerLoading(false)
+    }
+  }
+
+  async function importSelectedIssue() {
+    if (!drawerDetail || drawerKind !== 'issue') return
+    const targetNumber = drawerDetail.number
+    setImportingIssue(true)
+    setDrawerError('')
+    try {
+      const result = await importRepositoryIssues(repoId, [targetNumber])
+      const importedPlan = result.items?.find(
+        (item) => item.issue_iid === targetNumber,
+      )
+      setIssues((current) =>
+        current.map((item) =>
+          item.number === targetNumber ? { ...item, imported: true } : item,
+        ),
+      )
+      setDrawerDetail((current) =>
+        current && current.number === targetNumber
+          ? {
+              ...current,
+              imported: true,
+              issue_plan_id: importedPlan?.id ?? current.issue_plan_id,
+            }
+          : current,
+      )
+    } catch (reason) {
+      setDrawerError(
+        reason instanceof Error ? reason.message : '登记 Issue 到编排失败',
+      )
+    } finally {
+      setImportingIssue(false)
     }
   }
 
@@ -243,16 +361,20 @@ export function RepositoryDetailPage() {
                   {issues.map((issue) => (
                     <div
                       key={issue.number}
-                      className="flex flex-col gap-2 px-5 py-4 sm:flex-row sm:items-center sm:justify-between"
+                      className="flex flex-col gap-2 px-5 py-4 transition-colors hover:bg-neutral-50/70 sm:flex-row sm:items-center sm:justify-between"
                     >
-                      <div className="min-w-0 flex-1">
+                      <button
+                        type="button"
+                        onClick={() => void openIssueDetail(issue)}
+                        className="min-w-0 flex-1 text-left"
+                      >
                         <div className="flex min-w-0 items-center gap-2">
                           <span className="shrink-0 font-mono text-[11px] text-neutral-400">
                             #{issue.number}
                           </span>
                           <span
                             title={issue.title}
-                            className="min-w-0 truncate text-[13.5px] font-medium text-neutral-900"
+                            className="min-w-0 truncate text-[13.5px] font-medium text-neutral-900 hover:underline"
                           >
                             {issue.title}
                           </span>
@@ -267,18 +389,15 @@ export function RepositoryDetailPage() {
                           {issue.author || '未知作者'} · 更新于{' '}
                           {formatUpdatedAt(issue.updated_at)}
                         </p>
-                      </div>
-                      {issue.web_url ? (
-                        <a
-                          href={issue.web_url}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="inline-flex shrink-0 items-center gap-1 text-[12px] font-medium text-neutral-500 hover:text-neutral-900"
-                        >
-                          查看 Issue
-                          <ArrowUpRightIcon size={14} />
-                        </a>
-                      ) : null}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void openIssueDetail(issue)}
+                        className="inline-flex shrink-0 items-center gap-1 text-[12px] font-medium text-neutral-600 hover:text-neutral-950"
+                      >
+                        查看详情
+                        <CaretRightIcon size={14} />
+                      </button>
                     </div>
                   ))}
                 </div>
@@ -310,16 +429,20 @@ export function RepositoryDetailPage() {
                   {pullRequests.map((pullRequest) => (
                     <div
                       key={pullRequest.number}
-                      className="flex flex-col gap-2 px-5 py-4 sm:flex-row sm:items-center sm:justify-between"
+                      className="flex flex-col gap-2 px-5 py-4 transition-colors hover:bg-neutral-50/70 sm:flex-row sm:items-center sm:justify-between"
                     >
-                      <div className="min-w-0 flex-1">
+                      <button
+                        type="button"
+                        onClick={() => void openPullDetail(pullRequest)}
+                        className="min-w-0 flex-1 text-left"
+                      >
                         <div className="flex min-w-0 items-center gap-2">
                           <span className="shrink-0 font-mono text-[11px] text-neutral-400">
                             #{pullRequest.number}
                           </span>
                           <span
                             title={pullRequest.title}
-                            className="min-w-0 truncate text-[13.5px] font-medium text-neutral-900"
+                            className="min-w-0 truncate text-[13.5px] font-medium text-neutral-900 hover:underline"
                           >
                             {pullRequest.title}
                           </span>
@@ -329,18 +452,15 @@ export function RepositoryDetailPage() {
                           {pullRequest.author || '未知作者'} · 更新于{' '}
                           {formatUpdatedAt(pullRequest.updated_at)}
                         </p>
-                      </div>
-                      {pullRequest.web_url ? (
-                        <a
-                          href={pullRequest.web_url}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="inline-flex shrink-0 items-center gap-1 text-[12px] font-medium text-neutral-500 hover:text-neutral-900"
-                        >
-                          查看 PR/MR
-                          <ArrowUpRightIcon size={14} />
-                        </a>
-                      ) : null}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void openPullDetail(pullRequest)}
+                        className="inline-flex shrink-0 items-center gap-1 text-[12px] font-medium text-neutral-600 hover:text-neutral-950"
+                      >
+                        查看详情
+                        <CaretRightIcon size={14} />
+                      </button>
                     </div>
                   ))}
                 </div>
@@ -365,6 +485,16 @@ export function RepositoryDetailPage() {
           )}
         </>
       ) : null}
+      <SourceDetailDrawer
+        open={drawerOpen}
+        kind={drawerKind}
+        loading={drawerLoading}
+        error={drawerError}
+        detail={drawerDetail}
+        importing={importingIssue}
+        onImport={() => void importSelectedIssue()}
+        onClose={() => setDrawerOpen(false)}
+      />
     </PageContainer>
   )
 }

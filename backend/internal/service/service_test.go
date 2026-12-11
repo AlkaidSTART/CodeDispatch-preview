@@ -133,6 +133,43 @@ func (s *memoryStore) ImportedIssueNumbers(_ context.Context, ownerID, providerN
 	}
 	return numbers, nil
 }
+func (s *memoryStore) UpdateIssueSource(_ context.Context, ownerID, id, state, stateReason string, sourceUpdatedAt, syncedAt time.Time) (model.IssuePlan, error) {
+	plan, ok := s.plans[id]
+	if !ok || plan.OwnerID != ownerID {
+		return model.IssuePlan{}, repository.ErrNotFound
+	}
+	plan.GitLabState = state
+	plan.StateReason = stateReason
+	if sourceUpdatedAt.IsZero() {
+		plan.SourceUpdatedAt = nil
+	} else {
+		value := sourceUpdatedAt
+		plan.SourceUpdatedAt = &value
+	}
+	value := syncedAt
+	plan.SourceSyncedAt = &value
+	s.plans[id] = plan
+	return plan, nil
+}
+func (s *memoryStore) ListIssuePlansForSourceSync(_ context.Context, ownerID string, staleBefore time.Time, limit int) ([]model.IssuePlan, error) {
+	items := make([]model.IssuePlan, 0)
+	for _, plan := range s.plans {
+		if ownerID != "" && plan.OwnerID != ownerID {
+			continue
+		}
+		if plan.Status == "COMPLETED" || plan.Status == "CANCELLED" {
+			continue
+		}
+		if plan.SourceSyncedAt != nil && !plan.SourceSyncedAt.Before(staleBefore) {
+			continue
+		}
+		items = append(items, plan)
+		if len(items) == limit {
+			break
+		}
+	}
+	return items, nil
+}
 func (s *memoryStore) SaveWorkflowLayout(_ context.Context, _ string, id string, revision int, tasks []model.Subtask) (model.IssuePlan, error) {
 	plan, ok := s.plans[id]
 	if !ok {
@@ -801,5 +838,71 @@ func TestRepositoryIssueOperationsRequireIssuePurposeAndValidPagination(t *testi
 	}
 	if _, err := app.ImportRepositoryIssues(ctx, "repo-business", []int{}); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("empty import error=%v", err)
+	}
+}
+
+func TestRefreshIssueSourceStatesUpdatesOnlySourceMetadata(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/repos/team/tracker/issues/5" {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = w.Write([]byte(`{"number":5,"title":"Tracker issue","body":"Body","state":"closed","state_reason":"completed","html_url":"https://github.test/team/tracker/issues/5","updated_at":"2026-12-11T10:00:00Z"}`))
+	}))
+	defer server.Close()
+
+	app, store := configuredApp(t, "http://gitlab.test")
+	ctx := configuredProvider(t, app, store, "github", server.URL, server.Client())
+	stale := time.Now().Add(-time.Hour)
+	store.plans["plan-state"] = model.IssuePlan{ID: "plan-state", OwnerID: "user-1", Provider: "github", ProjectPath: "team/tracker", ProviderProjectID: "101", IssueIID: 5, GitLabState: "open", Status: "DRAFT", SourceSyncedAt: &stale}
+
+	result, err := app.RefreshIssueSourceStates(ctx, 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Checked != 1 || result.Updated != 1 || result.Failed != 0 {
+		t.Fatalf("sync result=%+v", result)
+	}
+	plan := store.plans["plan-state"]
+	if plan.GitLabState != "closed" || plan.StateReason != "completed" || plan.Status != "DRAFT" {
+		t.Fatalf("plan source/status=%+v", plan)
+	}
+	if plan.SourceUpdatedAt == nil || !plan.SourceUpdatedAt.Equal(time.Date(2026, 12, 11, 10, 0, 0, 0, time.UTC)) {
+		t.Fatalf("source updated at=%v", plan.SourceUpdatedAt)
+	}
+	if plan.SourceSyncedAt == nil || plan.SourceSyncedAt.Before(stale) {
+		t.Fatalf("source synced at=%v", plan.SourceSyncedAt)
+	}
+
+	again, err := app.RefreshIssueSourceStates(ctx, 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again.Checked != 0 {
+		t.Fatalf("fresh second sync=%+v", again)
+	}
+}
+
+func TestSyncStaleIssueSourceStatesKeepsPlanOnProviderFailure(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "temporary outage", http.StatusBadGateway)
+	}))
+	defer server.Close()
+
+	app, store := configuredApp(t, "http://gitlab.test")
+	_ = configuredProvider(t, app, store, "github", server.URL, server.Client())
+	stale := time.Now().Add(-time.Hour)
+	store.plans["plan-failure"] = model.IssuePlan{ID: "plan-failure", OwnerID: "user-1", Provider: "github", ProjectPath: "team/tracker", ProviderProjectID: "101", IssueIID: 5, GitLabState: "open", Status: "PENDING_APPROVAL", SourceSyncedAt: &stale}
+
+	result, err := app.SyncStaleIssueSourceStates(context.Background(), 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Checked != 1 || result.Updated != 0 || result.Failed != 1 {
+		t.Fatalf("sync result=%+v", result)
+	}
+	plan := store.plans["plan-failure"]
+	if plan.GitLabState != "open" || plan.Status != "PENDING_APPROVAL" {
+		t.Fatalf("failed sync changed plan=%+v", plan)
 	}
 }

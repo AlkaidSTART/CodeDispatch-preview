@@ -1,5 +1,7 @@
 import { Link } from '@tanstack/react-router'
 import { ArrowUpRightIcon } from '@phosphor-icons/react'
+import { stateLabel } from '../../repos/model'
+import { planStatusLabel } from '../model'
 import type { Issue } from '../types'
 
 const PROVIDER_NAMES: Record<string, string> = {
@@ -37,21 +39,33 @@ export function IssueList({ issues }: IssueListProps) {
                     {issue.project_path} #{issue.issue_iid}
                   </span>
                 </div>
-                <p
+                <Link
+                  to="/issues/$issueId"
+                  params={{ issueId: issue.id }}
                   title={issue.title}
-                  className="mt-1.5 truncate text-[13.5px] font-medium text-neutral-900"
+                  className="mt-1.5 block truncate text-[13.5px] font-medium text-neutral-900 hover:underline"
                 >
                   {issue.title}
-                </p>
+                </Link>
               </div>
               <div className="flex shrink-0 flex-wrap items-center gap-3">
-                <span className="whitespace-nowrap rounded-full bg-neutral-100 px-2.5 py-1 text-[11px] text-neutral-600">
-                  {issue.status}
+                <span
+                  title={`平台 Issue 状态：${issue.state || '未知'}`}
+                  className="whitespace-nowrap rounded-full border border-neutral-200 bg-white px-2.5 py-1 text-[11px] text-neutral-600"
+                >
+                  Issue：{stateLabel(issue.state)}
+                </span>
+                <span
+                  title={`CodeDispatch 编排状态：${issue.status}`}
+                  className="whitespace-nowrap rounded-full bg-neutral-100 px-2.5 py-1 text-[11px] text-neutral-600"
+                >
+                  编排：{planStatusLabel(issue.status)}
                 </span>
                 <a
                   href={issue.web_url}
                   target="_blank"
                   rel="noreferrer"
+                  title="原平台打开"
                   aria-label="打开来源 Issue"
                   className="shrink-0 text-neutral-400 hover:text-neutral-800"
                 >

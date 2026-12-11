@@ -1,9 +1,9 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { PlusIcon } from '@phosphor-icons/react'
 import { PageContainer } from '../../components/layout/PageContainer'
 import { Button, Notice } from '../../components/ui'
 import type { RepositoryIssueImportResult } from '../repos/types'
-import { fetchIssuesPageData } from './api'
+import { fetchIssuesPageData, refreshIssueStates } from './api'
 import { ImportIssueDialog } from './components/ImportIssueDialog'
 import { IssueList } from './components/IssueList'
 import type { Issue, Provider, Repository } from './types'
@@ -24,6 +24,7 @@ export function IssuesPage() {
   const [open, setOpen] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
+  const sourceRefreshStarted = useRef(false)
 
   async function load() {
     const data = await fetchIssuesPageData()
@@ -40,6 +41,27 @@ export function IssuesPage() {
         setIssues(data.issues)
         setRepos(data.repos)
         setProviders(data.providers)
+        if (sourceRefreshStarted.current) return
+        sourceRefreshStarted.current = true
+        void refreshIssueStates()
+          .then(async (result) => {
+            if (!active || result.checked === 0) return
+            if (result.updated > 0) {
+              const refreshed = await fetchIssuesPageData()
+              if (!active) return
+              setIssues(refreshed.issues)
+              setRepos(refreshed.repos)
+              setProviders(refreshed.providers)
+            }
+            setNotice(
+              result.failed > 0
+                ? `来源状态刷新完成：更新 ${result.updated} 个，失败 ${result.failed} 个`
+                : `来源状态已同步：更新 ${result.updated} 个`,
+            )
+          })
+          .catch(() => {
+            if (active) setNotice('来源状态将在后台继续同步')
+          })
       })
       .catch((reason: unknown) => {
         if (active) {

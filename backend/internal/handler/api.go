@@ -88,6 +88,35 @@ func (h *APIHandler) GetIssue(c *gin.Context) {
 	response.OK(c, item)
 }
 
+func (h *APIHandler) RefreshIssueStates(c *gin.Context) {
+	limit, err := queryInt(c, "limit", 50)
+	if err != nil {
+		response.BadRequest(c, "limit 必须为 1 到 100 的整数")
+		return
+	}
+	result, err := h.app.RefreshIssueSourceStates(c.Request.Context(), limit)
+	if errors.Is(err, service.ErrInvalid) {
+		response.BadRequest(c, "刷新参数无效")
+		return
+	}
+	if err != nil {
+		if legacyOwnershipError(c, err) {
+			return
+		}
+		response.InternalError(c, "刷新 Issue 来源状态失败")
+		return
+	}
+	response.OK(c, result)
+}
+
+func (h *APIHandler) RefreshIssueState(c *gin.Context) {
+	item, err := h.app.RefreshIssueSourceState(c.Request.Context(), c.Param("issueId"))
+	if respondProviderOperationError(c, err, "刷新 Issue 来源状态失败", "Issue 或仓库不存在") {
+		return
+	}
+	response.OK(c, item)
+}
+
 type saveWorkflowLayoutRequest struct {
 	ExpectedRevision *int            `json:"expected_revision" binding:"required,gte=0"`
 	Subtasks         *[]workflowTask `json:"subtasks" binding:"required"`

@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"sort"
 	"strings"
+	"time"
 
 	"codedispatch-preview/internal/auth"
 	"codedispatch-preview/internal/config"
@@ -23,6 +24,8 @@ var ErrInvalid = errors.New("invalid input")
 var ErrNotFound = repository.ErrNotFound
 var ErrConflict = repository.ErrConflict
 
+const issueSourceStaleAfter = 10 * time.Minute
+
 type Store interface {
 	ListRepositories(context.Context, string) ([]model.Repository, error)
 	CreateRepository(context.Context, model.Repository) (model.Repository, error)
@@ -32,6 +35,8 @@ type Store interface {
 	GetIssuePlan(context.Context, string, string) (model.IssuePlan, error)
 	ImportIssue(context.Context, model.IssuePlan) (model.IssuePlan, bool, error)
 	ImportedIssueNumbers(context.Context, string, string, string) ([]int, error)
+	UpdateIssueSource(context.Context, string, string, string, string, time.Time, time.Time) (model.IssuePlan, error)
+	ListIssuePlansForSourceSync(context.Context, string, time.Time, int) ([]model.IssuePlan, error)
 	SaveWorkflowLayout(context.Context, string, string, int, []model.Subtask) (model.IssuePlan, error)
 	InboxSummary(context.Context, string) (model.InboxSummary, error)
 	RunsSummary(context.Context, string, int) (model.RunsSummary, error)
@@ -240,6 +245,203 @@ func (a *App) ListRepositoryPullRequests(ctx context.Context, repositoryID strin
 	return model.RepositoryPullRequestPage{Items: items, Page: page, PerPage: perPage, HasMore: hasMore}, nil
 }
 
+func (a *App) GetRepositoryIssueDetail(ctx context.Context, repositoryID string, number int) (model.RepositoryIssueDetail, error) {
+	if number < 1 {
+		return model.RepositoryIssueDetail{}, ErrInvalid
+	}
+	repo, err := a.ownedRepository(ctx, repositoryID)
+	if err != nil {
+		return model.RepositoryIssueDetail{}, err
+	}
+	if !repositoryHasPurpose(repo, "issue") {
+		return model.RepositoryIssueDetail{}, ErrNotFound
+	}
+	client, err := a.providerClient(repo.Provider)
+	if err != nil {
+		return model.RepositoryIssueDetail{}, err
+	}
+	var issue provider.Issue
+	var comments []provider.Comment
+	err = a.withProviderToken(ctx, repo.Provider, func(token provider.Token) error {
+		var callErr error
+		issue, callErr = client.GetIssue(ctx, token, repo.ProjectPath, number)
+		if callErr != nil {
+			return callErr
+		}
+		comments, callErr = client.ListIssueComments(ctx, token, repo.ProjectPath, number)
+		return callErr
+	})
+	if errors.Is(err, provider.ErrNotFound) {
+		return model.RepositoryIssueDetail{}, ErrNotFound
+	}
+	if err != nil {
+		return model.RepositoryIssueDetail{}, err
+	}
+	imported, issuePlanID, err := a.findImportedIssuePlan(ctx, repo.Provider, repo.ProjectPath, number)
+	if err != nil {
+		return model.RepositoryIssueDetail{}, err
+	}
+	return model.RepositoryIssueDetail{
+		Number:      issue.Number,
+		Title:       issue.Title,
+		Body:        issue.Body,
+		State:       issue.State,
+		Author:      issue.Author,
+		Labels:      nonNilStrings(issue.Labels),
+		WebURL:      issue.WebURL,
+		CreatedAt:   issue.CreatedAt,
+		UpdatedAt:   issue.UpdatedAt,
+		Imported:    imported,
+		IssuePlanID: issuePlanID,
+		Comments:    mapProviderComments(comments),
+	}, nil
+}
+
+func (a *App) GetRepositoryPullRequestDetail(ctx context.Context, repositoryID string, number int) (model.RepositoryPullRequestDetail, error) {
+	if number < 1 {
+		return model.RepositoryPullRequestDetail{}, ErrInvalid
+	}
+	repo, err := a.ownedRepository(ctx, repositoryID)
+	if err != nil {
+		return model.RepositoryPullRequestDetail{}, err
+	}
+	client, err := a.providerClient(repo.Provider)
+	if err != nil {
+		return model.RepositoryPullRequestDetail{}, err
+	}
+	var pr provider.PullRequest
+	var comments []provider.Comment
+	err = a.withProviderToken(ctx, repo.Provider, func(token provider.Token) error {
+		var callErr error
+		pr, callErr = client.GetPullRequest(ctx, token, repo.ProjectPath, number)
+		if callErr != nil {
+			return callErr
+		}
+		comments, callErr = client.ListPullRequestComments(ctx, token, repo.ProjectPath, number)
+		return callErr
+	})
+	if errors.Is(err, provider.ErrNotFound) {
+		return model.RepositoryPullRequestDetail{}, ErrNotFound
+	}
+	if err != nil {
+		return model.RepositoryPullRequestDetail{}, err
+	}
+	return model.RepositoryPullRequestDetail{
+		Number:       pr.Number,
+		Title:        pr.Title,
+		Body:         pr.Body,
+		State:        pr.State,
+		Author:       pr.Author,
+		Labels:       nonNilStrings(pr.Labels),
+		SourceBranch: pr.SourceBranch,
+		TargetBranch: pr.TargetBranch,
+		Draft:        pr.Draft,
+		WebURL:       pr.WebURL,
+		CreatedAt:    pr.CreatedAt,
+		UpdatedAt:    pr.UpdatedAt,
+		Comments:     mapProviderComments(comments),
+	}, nil
+}
+
+func (a *App) GetIssueSourceDetail(ctx context.Context, issuePlanID string) (model.RepositoryIssueDetail, error) {
+	plan, err := a.GetIssuePlan(ctx, issuePlanID)
+	if err != nil {
+		return model.RepositoryIssueDetail{}, err
+	}
+	detail := model.RepositoryIssueDetail{
+		Number:      plan.IssueIID,
+		Title:       plan.Title,
+		Body:        plan.Description,
+		State:       plan.GitLabState,
+		Labels:      []string{},
+		WebURL:      plan.WebURL,
+		CreatedAt:   plan.CreatedAt,
+		UpdatedAt:   plan.UpdatedAt,
+		Imported:    true,
+		IssuePlanID: plan.ID,
+		Comments:    []model.RepositoryComment{},
+	}
+	client, err := a.providerClient(plan.Provider)
+	if err != nil {
+		detail.LiveSyncFailed = true
+		return detail, nil
+	}
+	var issue provider.Issue
+	var comments []provider.Comment
+	err = a.withProviderToken(ctx, plan.Provider, func(token provider.Token) error {
+		var callErr error
+		issue, callErr = client.GetIssue(ctx, token, plan.ProjectPath, plan.IssueIID)
+		if callErr != nil {
+			return callErr
+		}
+		comments, callErr = client.ListIssueComments(ctx, token, plan.ProjectPath, plan.IssueIID)
+		return callErr
+	})
+	if err != nil {
+		detail.LiveSyncFailed = true
+		return detail, nil
+	}
+	detail.Title = issue.Title
+	detail.Body = issue.Body
+	detail.State = issue.State
+	detail.Author = issue.Author
+	detail.Labels = nonNilStrings(issue.Labels)
+	if issue.WebURL != "" {
+		detail.WebURL = issue.WebURL
+	}
+	if !issue.CreatedAt.IsZero() {
+		detail.CreatedAt = issue.CreatedAt
+	}
+	if !issue.UpdatedAt.IsZero() {
+		detail.UpdatedAt = issue.UpdatedAt
+	}
+	detail.Comments = mapProviderComments(comments)
+	return detail, nil
+}
+
+func (a *App) findImportedIssuePlan(ctx context.Context, providerName, projectPath string, number int) (bool, string, error) {
+	plans, err := a.store.ListIssuePlansByProvider(ctx, auth.UserID(ctx), providerName, "", 100, 0)
+	if err != nil {
+		return false, "", err
+	}
+	for _, plan := range plans {
+		if plan.ProjectPath == projectPath && plan.IssueIID == number {
+			return true, plan.ID, nil
+		}
+	}
+	numbers, err := a.store.ImportedIssueNumbers(ctx, auth.UserID(ctx), providerName, projectPath)
+	if err != nil {
+		return false, "", err
+	}
+	for _, item := range numbers {
+		if item == number {
+			return true, "", nil
+		}
+	}
+	return false, "", nil
+}
+
+func mapProviderComments(comments []provider.Comment) []model.RepositoryComment {
+	items := make([]model.RepositoryComment, 0, len(comments))
+	for _, comment := range comments {
+		items = append(items, model.RepositoryComment{
+			ID:        comment.ID,
+			Author:    comment.Author,
+			Body:      comment.Body,
+			CreatedAt: comment.CreatedAt,
+			UpdatedAt: comment.UpdatedAt,
+		})
+	}
+	return items
+}
+
+func nonNilStrings(values []string) []string {
+	if len(values) == 0 {
+		return []string{}
+	}
+	return values
+}
+
 func (a *App) ImportRepositoryIssues(ctx context.Context, repositoryID string, issueNumbers []int) (model.IssueBatchResult, error) {
 	numbers, err := normalizeIssueNumbers(issueNumbers)
 	if err != nil {
@@ -279,7 +481,7 @@ func (a *App) ImportRepositoryIssues(ctx context.Context, repositoryID string, i
 		if number < 1 {
 			number = numbers[index]
 		}
-		item, created, importErr := a.store.ImportIssue(ctx, model.IssuePlan{ID: uuid.NewString(), OwnerID: auth.UserID(ctx), Provider: repo.Provider, ProjectPath: repo.ProjectPath, ProviderProjectID: repo.ProviderProjectID, IssueIID: number, Title: issue.Title, Description: issue.Body, GitLabState: issue.State, WebURL: issue.WebURL, Status: "DRAFT"})
+		item, created, importErr := a.store.ImportIssue(ctx, model.IssuePlan{ID: uuid.NewString(), OwnerID: auth.UserID(ctx), Provider: repo.Provider, ProjectPath: repo.ProjectPath, ProviderProjectID: repo.ProviderProjectID, IssueIID: number, Title: issue.Title, Description: issue.Body, GitLabState: issue.State, StateReason: issue.StateReason, SourceUpdatedAt: sourceUpdatedAt(issue), SourceSyncedAt: sourceSyncedNow(), WebURL: issue.WebURL, Status: "DRAFT"})
 		if importErr != nil {
 			return model.IssueBatchResult{}, importErr
 		}
@@ -513,18 +715,26 @@ func (a *App) ImportProviderIssue(ctx context.Context, providerName, projectPath
 	if err != nil {
 		return model.IssuePlan{}, false, err
 	}
-	return a.store.ImportIssue(ctx, model.IssuePlan{ID: uuid.NewString(), OwnerID: auth.UserID(ctx), Provider: providerName, ProjectPath: issueRepo.ProjectPath, ProviderProjectID: issueRepo.ProviderProjectID, IssueIID: issue.Number, Title: issue.Title, Description: issue.Body, GitLabState: issue.State, WebURL: issue.WebURL, Status: "DRAFT"})
+	return a.store.ImportIssue(ctx, model.IssuePlan{ID: uuid.NewString(), OwnerID: auth.UserID(ctx), Provider: providerName, ProjectPath: issueRepo.ProjectPath, ProviderProjectID: issueRepo.ProviderProjectID, IssueIID: issue.Number, Title: issue.Title, Description: issue.Body, GitLabState: issue.State, StateReason: issue.StateReason, SourceUpdatedAt: sourceUpdatedAt(issue), SourceSyncedAt: sourceSyncedNow(), WebURL: issue.WebURL, Status: "DRAFT"})
 }
 
 func (a *App) accessToken(ctx context.Context, providerName string) (provider.Token, error) {
+	return a.accessTokenForUser(ctx, auth.UserID(ctx), providerName)
+}
+
+func (a *App) accessTokenForUser(ctx context.Context, userID, providerName string) (provider.Token, error) {
 	if a.auth == nil {
 		return provider.Token{}, auth.ErrNotConfigured
 	}
-	return a.auth.AccessToken(ctx, auth.UserID(ctx), providerName)
+	return a.auth.AccessToken(ctx, userID, providerName)
 }
 
 func (a *App) withProviderToken(ctx context.Context, providerName string, call func(provider.Token) error) error {
-	token, err := a.accessToken(ctx, providerName)
+	return a.withProviderTokenForUser(ctx, auth.UserID(ctx), providerName, call)
+}
+
+func (a *App) withProviderTokenForUser(ctx context.Context, userID, providerName string, call func(provider.Token) error) error {
+	token, err := a.accessTokenForUser(ctx, userID, providerName)
 	if err != nil {
 		return err
 	}
@@ -535,7 +745,7 @@ func (a *App) withProviderToken(ctx context.Context, providerName string, call f
 	if a.auth == nil {
 		return auth.ErrNotConfigured
 	}
-	token, err = a.auth.RefreshAccessToken(ctx, auth.UserID(ctx), providerName)
+	token, err = a.auth.RefreshAccessToken(ctx, userID, providerName)
 	if err != nil {
 		return err
 	}
@@ -606,6 +816,109 @@ func (a *App) GetIssuePlan(ctx context.Context, id string) (model.IssuePlan, err
 		return model.IssuePlan{}, ErrInvalid
 	}
 	return a.store.GetIssuePlan(ctx, auth.UserID(ctx), id)
+}
+
+func (a *App) RefreshIssueSourceStates(ctx context.Context, limit int) (model.IssueStateSyncResult, error) {
+	if limit < 1 || limit > 200 {
+		return model.IssueStateSyncResult{}, ErrInvalid
+	}
+	return a.syncIssueSourceStates(ctx, auth.UserID(ctx), limit)
+}
+
+func (a *App) SyncStaleIssueSourceStates(ctx context.Context, limit int) (model.IssueStateSyncResult, error) {
+	if limit < 1 || limit > 500 {
+		return model.IssueStateSyncResult{}, ErrInvalid
+	}
+	return a.syncIssueSourceStates(ctx, "", limit)
+}
+
+func (a *App) RefreshIssueSourceState(ctx context.Context, id string) (model.IssuePlan, error) {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return model.IssuePlan{}, ErrInvalid
+	}
+	plan, err := a.store.GetIssuePlan(ctx, auth.UserID(ctx), id)
+	if err != nil {
+		return model.IssuePlan{}, err
+	}
+	updated, _, err := a.syncIssueSourceState(ctx, plan)
+	return updated, err
+}
+
+func (a *App) syncIssueSourceStates(ctx context.Context, ownerID string, limit int) (model.IssueStateSyncResult, error) {
+	plans, err := a.store.ListIssuePlansForSourceSync(ctx, ownerID, time.Now().UTC().Add(-issueSourceStaleAfter), limit)
+	if err != nil {
+		return model.IssueStateSyncResult{}, err
+	}
+	result := model.IssueStateSyncResult{}
+	for _, plan := range plans {
+		result.Checked++
+		_, changed, syncErr := a.syncIssueSourceState(ctx, plan)
+		if syncErr != nil {
+			result.Failed++
+			continue
+		}
+		if changed {
+			result.Updated++
+		}
+	}
+	return result, nil
+}
+
+func (a *App) syncIssueSourceState(ctx context.Context, plan model.IssuePlan) (model.IssuePlan, bool, error) {
+	if plan.OwnerID == "" || plan.ID == "" {
+		return model.IssuePlan{}, false, ErrInvalid
+	}
+	client, err := a.providerClient(plan.Provider)
+	if err != nil {
+		return model.IssuePlan{}, false, err
+	}
+	var issue provider.Issue
+	err = a.withProviderTokenForUser(ctx, plan.OwnerID, plan.Provider, func(token provider.Token) error {
+		var callErr error
+		issue, callErr = client.GetIssue(ctx, token, plan.ProjectPath, plan.IssueIID)
+		return callErr
+	})
+	if errors.Is(err, provider.ErrNotFound) {
+		return model.IssuePlan{}, false, ErrNotFound
+	}
+	if err != nil {
+		return model.IssuePlan{}, false, err
+	}
+	sourceUpdated := sourceUpdatedAt(issue)
+	if sourceUpdated == nil {
+		sourceUpdated = plan.SourceUpdatedAt
+	}
+	changed := plan.GitLabState != issue.State || plan.StateReason != issue.StateReason || !sameTime(plan.SourceUpdatedAt, sourceUpdated)
+	updated, err := a.store.UpdateIssueSource(ctx, plan.OwnerID, plan.ID, issue.State, issue.StateReason, timeValue(sourceUpdated), time.Now().UTC())
+	return updated, changed, err
+}
+
+func sourceUpdatedAt(issue provider.Issue) *time.Time {
+	if issue.UpdatedAt.IsZero() {
+		return nil
+	}
+	value := issue.UpdatedAt
+	return &value
+}
+
+func sourceSyncedNow() *time.Time {
+	value := time.Now().UTC()
+	return &value
+}
+
+func timeValue(value *time.Time) time.Time {
+	if value == nil {
+		return time.Time{}
+	}
+	return *value
+}
+
+func sameTime(left, right *time.Time) bool {
+	if left == nil || right == nil {
+		return left == nil && right == nil
+	}
+	return left.Equal(*right)
 }
 
 func (a *App) SaveWorkflowLayout(ctx context.Context, id string, expectedRevision int, tasks []model.Subtask) (model.IssuePlan, error) {

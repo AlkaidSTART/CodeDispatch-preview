@@ -12,13 +12,21 @@ import { sortableKeyboardCoordinates } from '@dnd-kit/sortable'
 import { ArrowLeftIcon, CheckIcon, PlusIcon } from '@phosphor-icons/react'
 import { useEffect, useMemo, useState } from 'react'
 import { PageContainer } from '../../../components/layout/PageContainer'
+import {
+  SourceDetailDrawer,
+  type SourceDetailData,
+} from '../../../components/SourceDetailDrawer'
 import { Button, Notice } from '../../../components/ui'
+import { stateLabel } from '../../repos/model'
 import {
   fetchIssuePlan,
+  fetchIssueSourceDetail,
   fetchWorkflowRepositories,
+  refreshIssueState,
   saveIssuePlan,
 } from '../api'
 import { WorkflowWaveColumn } from '../components/WorkflowWaveColumn'
+import { planStatusLabel } from '../model'
 import type { IssuePlan, Repository, WorkflowTask } from '../types'
 import { moveTask, reindex, sortTasks } from '../workflowLayout'
 
@@ -33,6 +41,12 @@ export function IssueDetailPage() {
   const [hasChanges, setHasChanges] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
+  const [sourceDrawerOpen, setSourceDrawerOpen] = useState(false)
+  const [sourceLoading, setSourceLoading] = useState(false)
+  const [sourceError, setSourceError] = useState('')
+  const [sourceDetail, setSourceDetail] = useState<SourceDetailData | null>(
+    null,
+  )
   const editable =
     plan?.status === 'DRAFT' || plan?.status === 'PENDING_APPROVAL'
   const waves = useMemo(() => {
@@ -57,6 +71,15 @@ export function IssueDetailPage() {
         setRepositories(routeRepositories)
         setLoadedIssueId(issueId)
         setError('')
+        void refreshIssueState(issueId)
+          .then((refreshed) => {
+            if (cancelled) return
+            setPlan(refreshed)
+            setNotice('来源 Issue 状态已同步')
+          })
+          .catch(() => {
+            if (!cancelled) setNotice('来源 Issue 状态暂时无法刷新')
+          })
       })
       .catch((requestError: unknown) => {
         if (!cancelled) {
@@ -72,6 +95,37 @@ export function IssueDetailPage() {
       cancelled = true
     }
   }, [issueId])
+
+  async function openSourceIssueDrawer() {
+    if (!plan) return
+    setSourceDrawerOpen(true)
+    setSourceLoading(true)
+    setSourceError('')
+    setSourceDetail({
+      number: plan.issue_iid,
+      title: plan.title,
+      body: plan.description,
+      state: plan.state || 'open',
+      author: '',
+      labels: [],
+      web_url: plan.web_url,
+      created_at: '',
+      updated_at: plan.updated_at,
+      imported: true,
+      issue_plan_id: plan.id,
+      comments: [],
+    })
+    try {
+      const detail = await fetchIssueSourceDetail(plan.id)
+      setSourceDetail(detail)
+    } catch (reason) {
+      setSourceError(
+        reason instanceof Error ? reason.message : '读取来源 Issue 详情失败',
+      )
+    } finally {
+      setSourceLoading(false)
+    }
+  }
 
   function updateTask(updated: WorkflowTask) {
     setTasks((current) =>
@@ -203,7 +257,11 @@ export function IssueDetailPage() {
                 {plan.issue_iid}
               </span>
               <span className="shrink-0 whitespace-nowrap">
-                状态：{plan.status}
+                Issue：{stateLabel(plan.state)}
+                {plan.state_reason ? ` (${plan.state_reason})` : ''}
+              </span>
+              <span className="shrink-0 whitespace-nowrap">
+                编排：{planStatusLabel(plan.status)}
               </span>
               <span className="shrink-0 whitespace-nowrap">
                 {!editable
@@ -213,16 +271,13 @@ export function IssueDetailPage() {
                     : '计划已保存'}
               </span>
             </div>
-            {plan.web_url ? (
-              <a
-                href={plan.web_url}
-                target="_blank"
-                rel="noreferrer"
-                className="shrink-0 whitespace-nowrap text-[12px] font-medium text-neutral-700 underline decoration-neutral-300 underline-offset-2 hover:text-neutral-950"
-              >
-                查看来源 Issue
-              </a>
-            ) : null}
+            <button
+              type="button"
+              onClick={() => void openSourceIssueDrawer()}
+              className="shrink-0 whitespace-nowrap text-[12px] font-medium text-neutral-700 underline decoration-neutral-300 underline-offset-2 hover:text-neutral-950"
+            >
+              查看来源 Issue
+            </button>
           </div>
 
           {!editable ? (
@@ -270,6 +325,15 @@ export function IssueDetailPage() {
           </p>
         </>
       ) : null}
+      <SourceDetailDrawer
+        open={sourceDrawerOpen}
+        kind="issue"
+        loading={sourceLoading}
+        error={sourceError}
+        detail={sourceDetail}
+        showPlanAction={false}
+        onClose={() => setSourceDrawerOpen(false)}
+      />
     </PageContainer>
   )
 }
