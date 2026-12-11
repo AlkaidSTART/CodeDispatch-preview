@@ -8,14 +8,15 @@ import { fetchIssuesPageData, refreshIssueStates } from './api'
 import { ImportIssueDialog } from './components/ImportIssueDialog'
 import { IssueList } from './components/IssueList'
 import { useIssuesStore } from './state/issuesStore'
+import { getPlanStatusTone } from './theme'
 
-const STATUS_TABS = [
-  '全部',
-  '待拆分',
-  '待确认拆分',
-  '执行中',
-  '部分合并',
-  '已完成',
+const STATUS_TABS: readonly { label: string; status?: string }[] = [
+  { label: '全部' },
+  { label: '待拆分', status: 'DRAFT' },
+  { label: '待确认拆分', status: 'PENDING_APPROVAL' },
+  { label: '执行中', status: 'RUNNING' },
+  { label: '部分合并', status: 'PARTIAL_MERGED' },
+  { label: '已完成', status: 'COMPLETED' },
 ]
 
 export function IssuesPage() {
@@ -108,14 +109,27 @@ export function IssuesPage() {
       {error ? <Notice tone="error">{error}</Notice> : null}
       {notice && !error ? <Notice tone="success">{notice}</Notice> : null}
       <div className="flex flex-wrap items-center gap-1.5">
-        {STATUS_TABS.map((label, index) => (
-          <span
-            key={label}
-            className={`rounded-full px-3 py-1 text-[12.5px] ${index === 0 ? 'bg-neutral-900 font-medium text-white' : 'border border-neutral-200/80 bg-white text-neutral-600'}`}
-          >
-            {label}
-          </span>
-        ))}
+        {STATUS_TABS.map((tab, index) => {
+          const tone = tab.status ? getPlanStatusTone(tab.status) : null
+          return (
+            <span
+              key={tab.label}
+              className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[12.5px] ${
+                index === 0
+                  ? 'bg-neutral-900 font-medium text-white'
+                  : `border font-medium ${tone?.badge ?? 'border-neutral-200/80 bg-white text-neutral-600'}`
+              }`}
+            >
+              {tone ? (
+                <span
+                  aria-hidden="true"
+                  className={`h-1.5 w-1.5 rounded-full ${tone.dot}`}
+                />
+              ) : null}
+              {tab.label}
+            </span>
+          )
+        })}
       </div>
       <IssueList issues={issues} />
       <ImportIssueDialog

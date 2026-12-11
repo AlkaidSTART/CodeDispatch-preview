@@ -1,12 +1,14 @@
 import { useSortable } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
 import { DotsSixVerticalIcon, TrashIcon } from '@phosphor-icons/react'
+import { getWaveTheme, type WaveTheme } from '../theme'
 import type { Repository, WorkflowTask } from '../types'
 
 interface WorkflowTaskCardProps {
   task: WorkflowTask
   repositories: Repository[]
   editable: boolean
+  waveTheme?: WaveTheme
   onChange: (task: WorkflowTask) => void
   onRemove: () => void
 }
@@ -15,9 +17,11 @@ export function WorkflowTaskCard({
   task,
   repositories,
   editable,
+  waveTheme,
   onChange,
   onRemove,
 }: WorkflowTaskCardProps) {
+  const theme = waveTheme ?? getWaveTheme(task.execution_wave)
   const {
     attributes,
     listeners,
@@ -37,7 +41,7 @@ export function WorkflowTaskCard({
     <article
       ref={setNodeRef}
       style={style}
-      className="min-w-0 overflow-hidden rounded-xl border border-neutral-200 bg-white p-4 shadow-[0_1px_2px_rgba(0,0,0,0.03)]"
+      className={`min-w-0 overflow-hidden rounded-xl border bg-white p-4 shadow-[0_1px_2px_rgba(0,0,0,0.03)] transition-colors ${theme.cardAccent}`}
     >
       <div className="mb-3 flex min-w-0 items-start gap-2">
         <button
@@ -62,7 +66,7 @@ export function WorkflowTaskCard({
                 onChange({ ...task, title: event.target.value })
               }
               placeholder="子任务标题"
-              className="w-full rounded-md border border-neutral-200 px-2.5 py-2 text-[13px] font-medium text-neutral-900 outline-none transition focus:border-neutral-400 disabled:bg-neutral-50"
+              className={`w-full rounded-md border border-neutral-200 px-2.5 py-2 text-[13px] font-medium text-neutral-900 outline-none transition disabled:bg-neutral-50 ${theme.inputFocus}`}
             />
           </label>
           <label className="block">
@@ -74,7 +78,7 @@ export function WorkflowTaskCard({
               onChange={(event) =>
                 onChange({ ...task, repository_id: event.target.value })
               }
-              className="w-full min-w-0 max-w-full truncate rounded-md border border-neutral-200 bg-white px-2.5 py-2 text-[12px] text-neutral-700 outline-none focus:border-neutral-400 disabled:bg-neutral-50"
+              className={`w-full min-w-0 max-w-full truncate rounded-md border border-neutral-200 bg-white px-2.5 py-2 text-[12px] text-neutral-700 outline-none transition disabled:bg-neutral-50 ${theme.inputFocus}`}
             >
               <option value="">选择目标仓库</option>
               {repositories.map((repository) => (
@@ -96,7 +100,7 @@ export function WorkflowTaskCard({
               }
               placeholder="执行指令 Prompt"
               rows={3}
-              className="w-full resize-y rounded-md border border-neutral-200 px-2.5 py-2 text-[12px] leading-relaxed text-neutral-700 outline-none focus:border-neutral-400 disabled:bg-neutral-50"
+              className={`w-full resize-y rounded-md border border-neutral-200 px-2.5 py-2 text-[12px] leading-relaxed text-neutral-700 outline-none transition disabled:bg-neutral-50 ${theme.inputFocus}`}
             />
           </label>
         </div>

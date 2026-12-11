@@ -28,6 +28,13 @@ import {
 import { IssueLabelDialog } from '../components/IssueLabelDialog'
 import { WorkflowWaveColumn } from '../components/WorkflowWaveColumn'
 import { planStatusLabel } from '../model'
+import {
+  getIssueStateTone,
+  getLabelTone,
+  getPlanStatusTone,
+  getProviderTone,
+  getSaveStateTone,
+} from '../theme'
 import { useIssueDetailStore } from './state/issueDetailStore'
 import { sortTasks } from '../workflowLayout'
 
@@ -249,38 +256,76 @@ export function IssueDetailPage() {
         </div>
       ) : plan ? (
         <>
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-neutral-200/80 bg-white px-4 py-3">
-            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-1 text-[12px] text-neutral-600">
-              <span
-                title={`${plan.provider.toUpperCase()} · ${plan.project_path} #${plan.issue_iid}`}
-                className="min-w-0 max-w-full truncate"
-              >
-                来源：{plan.provider.toUpperCase()} · {plan.project_path} #
-                {plan.issue_iid}
-              </span>
-              <span className="shrink-0 whitespace-nowrap">
-                Issue：{stateLabel(plan.state)}
-                {plan.state_reason ? ` (${plan.state_reason})` : ''}
-              </span>
-              <span className="shrink-0 whitespace-nowrap">
-                编排：{planStatusLabel(plan.status)}
-              </span>
-              <span className="shrink-0 whitespace-nowrap">
-                {!editable
-                  ? '计划已锁定'
-                  : hasChanges
-                    ? '有未保存更改'
-                    : '计划已保存'}
-              </span>
-            </div>
-            <button
-              type="button"
-              onClick={() => void openSourceIssueDrawer()}
-              className="shrink-0 whitespace-nowrap text-[12px] font-medium text-neutral-700 underline decoration-neutral-300 underline-offset-2 hover:text-neutral-950"
-            >
-              查看来源 Issue
-            </button>
-          </div>
+          {(() => {
+            const providerTone = getProviderTone(plan.provider)
+            const issueStateTone = getIssueStateTone(plan.state)
+            const planStatusTone = getPlanStatusTone(plan.status)
+            const saveStateTone = getSaveStateTone(
+              Boolean(editable),
+              hasChanges,
+            )
+
+            return (
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-neutral-200/80 bg-white px-4 py-3">
+                <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2.5 gap-y-1.5 text-[12px] text-neutral-600">
+                  <span
+                    className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border px-2 py-0.5 text-[11px] font-medium ${providerTone.badge}`}
+                  >
+                    <span
+                      aria-hidden="true"
+                      className={`h-1.5 w-1.5 rounded-full ${providerTone.dot}`}
+                    />
+                    {plan.provider.toUpperCase()}
+                  </span>
+                  <span
+                    title={`${plan.provider.toUpperCase()} · ${plan.project_path} #${plan.issue_iid}`}
+                    className="min-w-0 max-w-full truncate font-mono text-[11.5px] text-neutral-500"
+                  >
+                    {plan.project_path} #{plan.issue_iid}
+                  </span>
+                  <span
+                    className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 py-0.5 text-[11px] font-medium ${issueStateTone.badge}`}
+                  >
+                    <span
+                      aria-hidden="true"
+                      className={`h-1.5 w-1.5 rounded-full ${issueStateTone.dot}`}
+                    />
+                    Issue：{stateLabel(plan.state)}
+                    {plan.state_reason ? ` (${plan.state_reason})` : ''}
+                  </span>
+                  <span
+                    className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 py-0.5 text-[11px] font-medium ${planStatusTone.badge}`}
+                  >
+                    <span
+                      aria-hidden="true"
+                      className={`h-1.5 w-1.5 rounded-full ${planStatusTone.dot}`}
+                    />
+                    编排：{planStatusLabel(plan.status)}
+                  </span>
+                  <span
+                    className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 py-0.5 text-[11px] font-medium ${saveStateTone.badge}`}
+                  >
+                    <span
+                      aria-hidden="true"
+                      className={`h-1.5 w-1.5 rounded-full ${saveStateTone.dot}`}
+                    />
+                    {!editable
+                      ? '计划已锁定'
+                      : hasChanges
+                        ? '有未保存更改'
+                        : '计划已保存'}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void openSourceIssueDrawer()}
+                  className="shrink-0 whitespace-nowrap text-[12px] font-medium text-neutral-700 underline decoration-neutral-300 underline-offset-2 hover:text-neutral-950"
+                >
+                  查看来源 Issue
+                </button>
+              </div>
+            )
+          })()}
 
           <section className="rounded-xl border border-neutral-200/80 bg-white px-4 py-3">
             <div className="flex flex-wrap items-center justify-between gap-3">
@@ -292,7 +337,7 @@ export function IssueDetailPage() {
                   (plan.labels ?? []).map((label) => (
                     <span
                       key={label}
-                      className="rounded-full border border-neutral-200 bg-[#FAFAFA] px-2.5 py-1 text-[11.5px] text-neutral-700"
+                      className={`rounded-full border px-2.5 py-0.5 text-[11.5px] font-medium ${getLabelTone(label)}`}
                     >
                       {label}
                     </span>

@@ -1,6 +1,7 @@
 import { useDroppable } from '@dnd-kit/core'
 import { SortableContext, verticalListSortingStrategy } from '@dnd-kit/sortable'
 import { PlusIcon, XIcon } from '@phosphor-icons/react'
+import { getWaveTheme } from '../theme'
 import type { Repository, WorkflowTask } from '../types'
 import { WorkflowTaskCard } from './WorkflowTaskCard'
 
@@ -26,19 +27,26 @@ export function WorkflowWaveColumn({
   onRemoveWave,
 }: WorkflowWaveColumnProps) {
   const { setNodeRef, isOver } = useDroppable({ id: `wave-${wave}` })
+  const waveTheme = getWaveTheme(wave)
 
   return (
     <section
       ref={setNodeRef}
       aria-label={`波次 ${wave}`}
-      className={`min-h-56 min-w-0 overflow-hidden rounded-2xl border p-4 transition-colors ${isOver ? 'border-neutral-500 bg-neutral-100/80' : 'border-neutral-200/80 bg-[#FAFAFA]/70'}`}
+      className={`min-h-56 min-w-0 overflow-hidden rounded-2xl border p-4 transition-colors ${isOver ? waveTheme.columnOver : waveTheme.column}`}
     >
       <header className="mb-4 flex items-center justify-between">
-        <div>
-          <h3 className="text-[13px] font-semibold text-neutral-900">
+        <div className="flex items-center gap-2.5">
+          <h3
+            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[12.5px] font-semibold ${waveTheme.waveBadge}`}
+          >
+            <span
+              aria-hidden="true"
+              className={`h-2 w-2 rounded-full ${waveTheme.dot}`}
+            />
             波次 {wave}
           </h3>
-          <p className="mt-0.5 text-[11px] text-neutral-500">
+          <p className={`text-[11.5px] font-medium ${waveTheme.countText}`}>
             {tasks.length} 个子任务
           </p>
         </div>
@@ -64,6 +72,7 @@ export function WorkflowWaveColumn({
               task={task}
               repositories={repositories}
               editable={editable}
+              waveTheme={waveTheme}
               onChange={onChange}
               onRemove={() => onRemove(task.id)}
             />
@@ -74,7 +83,7 @@ export function WorkflowWaveColumn({
         <button
           type="button"
           onClick={onAdd}
-          className="mt-3 inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-dashed border-neutral-300 bg-white/70 px-3 py-2 text-[12px] font-medium text-neutral-600 transition hover:border-neutral-400 hover:text-neutral-900"
+          className={`mt-3 inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-dashed px-3 py-2 text-[12px] font-medium transition ${waveTheme.addButton}`}
         >
           <PlusIcon size={14} />
           添加子任务
