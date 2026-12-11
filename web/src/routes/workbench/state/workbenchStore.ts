@@ -54,7 +54,9 @@ export const useWorkbenchStore = create<WorkbenchState>((set) => ({
   setApprovalPolicy: (approvalPolicy) => set({ approvalPolicy }),
   toggleContext: (item) =>
     set((state) => {
-      const exists = state.attachedContexts.some((entry) => entry.id === item.id)
+      const exists = state.attachedContexts.some(
+        (entry) => entry.id === item.id,
+      )
       return {
         attachedContexts: exists
           ? state.attachedContexts.filter((entry) => entry.id !== item.id)

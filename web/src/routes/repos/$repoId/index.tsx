@@ -25,10 +25,7 @@ import {
   stateLabel,
 } from '../model'
 import { useRepositoryDetailStore } from './state/repositoryDetailStore'
-import type {
-  RepositoryIssueCandidate,
-  RepositoryPullRequest,
-} from '../types'
+import type { RepositoryIssueCandidate, RepositoryPullRequest } from '../types'
 
 export function RepositoryDetailPage() {
   const { repoId } = useParams({ from: '/_app/repos/$repoId' })
@@ -69,7 +66,7 @@ export function RepositoryDetailPage() {
     setImportingIssue,
     reset,
   } = useRepositoryDetailStore()
-  useResetStoreOnUnmount(reset)
+  const activeRef = useResetStoreOnUnmount(reset)
   const detailRequestId = useRef(0)
   const loading = loadedRepoId !== repoId
 
@@ -128,20 +125,37 @@ export function RepositoryDetailPage() {
     return () => {
       active = false
     }
-  }, [repoId])
+  }, [
+    repoId,
+    setError,
+    setHasMoreIssues,
+    setHasMorePulls,
+    setIssuePage,
+    setIssues,
+    setLoadedRepoId,
+    setPullPage,
+    setPullRequests,
+    setRepository,
+    setTab,
+  ])
 
   async function loadMoreIssues() {
     setLoadingMore(true)
     setError('')
     try {
       const result = await fetchRepositoryIssues(repoId, issuePage + 1)
+      if (!activeRef.current) return
       setIssues((current) => [...current, ...result.items])
       setIssuePage(result.page)
       setHasMoreIssues(result.has_more)
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : '加载更多 Issue 失败')
+      if (activeRef.current) {
+        setError(
+          reason instanceof Error ? reason.message : '加载更多 Issue 失败',
+        )
+      }
     } finally {
-      setLoadingMore(false)
+      if (activeRef.current) setLoadingMore(false)
     }
   }
 
@@ -150,13 +164,18 @@ export function RepositoryDetailPage() {
     setError('')
     try {
       const result = await fetchRepositoryPullRequests(repoId, pullPage + 1)
+      if (!activeRef.current) return
       setPullRequests((current) => [...current, ...result.items])
       setPullPage(result.page)
       setHasMorePulls(result.has_more)
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : '加载更多 PR/MR 失败')
+      if (activeRef.current) {
+        setError(
+          reason instanceof Error ? reason.message : '加载更多 PR/MR 失败',
+        )
+      }
     } finally {
-      setLoadingMore(false)
+      if (activeRef.current) setLoadingMore(false)
     }
   }
 
@@ -181,15 +200,17 @@ export function RepositoryDetailPage() {
     })
     try {
       const detail = await fetchRepositoryIssueDetail(repoId, issue.number)
-      if (detailRequestId.current !== requestId) return
+      if (detailRequestId.current !== requestId || !activeRef.current) return
       setDrawerDetail(detail)
     } catch (reason) {
-      if (detailRequestId.current !== requestId) return
+      if (detailRequestId.current !== requestId || !activeRef.current) return
       setDrawerError(
         reason instanceof Error ? reason.message : '读取 Issue 详情失败',
       )
     } finally {
-      if (detailRequestId.current === requestId) setDrawerLoading(false)
+      if (detailRequestId.current === requestId && activeRef.current) {
+        setDrawerLoading(false)
+      }
     }
   }
 
@@ -216,15 +237,17 @@ export function RepositoryDetailPage() {
         repoId,
         pullRequest.number,
       )
-      if (detailRequestId.current !== requestId) return
+      if (detailRequestId.current !== requestId || !activeRef.current) return
       setDrawerDetail(detail)
     } catch (reason) {
-      if (detailRequestId.current !== requestId) return
+      if (detailRequestId.current !== requestId || !activeRef.current) return
       setDrawerError(
         reason instanceof Error ? reason.message : '读取 PR/MR 详情失败',
       )
     } finally {
-      if (detailRequestId.current === requestId) setDrawerLoading(false)
+      if (detailRequestId.current === requestId && activeRef.current) {
+        setDrawerLoading(false)
+      }
     }
   }
 
@@ -235,6 +258,7 @@ export function RepositoryDetailPage() {
     setDrawerError('')
     try {
       const result = await importRepositoryIssues(repoId, [targetNumber])
+      if (!activeRef.current) return
       const importedPlan = result.items?.find(
         (item) => item.issue_iid === targetNumber,
       )
@@ -253,11 +277,13 @@ export function RepositoryDetailPage() {
           : current,
       )
     } catch (reason) {
-      setDrawerError(
-        reason instanceof Error ? reason.message : '登记 Issue 到编排失败',
-      )
+      if (activeRef.current) {
+        setDrawerError(
+          reason instanceof Error ? reason.message : '登记 Issue 到编排失败',
+        )
+      }
     } finally {
-      setImportingIssue(false)
+      if (activeRef.current) setImportingIssue(false)
     }
   }
 

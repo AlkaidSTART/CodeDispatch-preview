@@ -6,6 +6,7 @@ import {
   TrashIcon,
   XIcon,
 } from '@phosphor-icons/react'
+import { useResetStoreOnUnmount } from '../../lib/useResetStoreOnUnmount'
 import { PageContainer } from '../../components/layout/PageContainer'
 import { Button, Field, Notice } from '../../components/ui'
 import {
@@ -13,7 +14,8 @@ import {
   saveLLMGatewayConfig,
   testLLMGateway,
 } from './api'
-import type { LLMGatewayConfig, LLMGatewayTestResult } from './types'
+import { useModelsStore } from './state/modelsStore'
+import type { LLMGatewayConfig } from './types'
 
 const INPUT_CLASS =
   'w-full rounded-lg border border-neutral-200 bg-white px-3 py-2 text-[13px] text-neutral-900 placeholder:text-neutral-400 focus:border-neutral-400 focus:outline-none'
@@ -26,37 +28,40 @@ function sourceLabel(source: LLMGatewayConfig['source'] | undefined): string {
 
 export function ModelsPage() {
   const modelListId = useId()
-  const [loading, setLoading] = useState(true)
-  const [config, setConfig] = useState<LLMGatewayConfig | null>(null)
-  const [baseUrl, setBaseUrl] = useState('')
   const [apiKey, setApiKey] = useState('')
-  const [clearApiKey, setClearApiKey] = useState(false)
-  const [availableModels, setAvailableModels] = useState<string[]>([])
   const [newModel, setNewModel] = useState('')
-  const [defaultModel, setDefaultModel] = useState('')
-  const [codingModel, setCodingModel] = useState('')
-  const [splitModel, setSplitModel] = useState('')
-  const [reviewModel, setReviewModel] = useState('')
-
-  const [saving, setSaving] = useState(false)
-  const [testing, setTesting] = useState(false)
-  const [error, setError] = useState('')
-  const [notice, setNotice] = useState('')
-  const [testResult, setTestResult] = useState<LLMGatewayTestResult | null>(
-    null,
-  )
-
-  function applyConfig(next: LLMGatewayConfig) {
-    setConfig(next)
-    setBaseUrl(next.base_url ?? '')
-    setApiKey('')
-    setClearApiKey(false)
-    setAvailableModels(next.available_models ?? [])
-    setDefaultModel(next.default_model ?? '')
-    setCodingModel(next.coding_model ?? '')
-    setSplitModel(next.split_model ?? '')
-    setReviewModel(next.review_model ?? '')
-  }
+  const {
+    loading,
+    config,
+    baseUrl,
+    clearApiKey,
+    availableModels,
+    defaultModel,
+    codingModel,
+    splitModel,
+    reviewModel,
+    saving,
+    testing,
+    error,
+    notice,
+    testResult,
+    applyConfig,
+    setLoading,
+    setBaseUrl,
+    setClearApiKey,
+    setAvailableModels,
+    setDefaultModel,
+    setCodingModel,
+    setSplitModel,
+    setReviewModel,
+    setSaving,
+    setTesting,
+    setError,
+    setNotice,
+    setTestResult,
+    reset,
+  } = useModelsStore()
+  const activeRef = useResetStoreOnUnmount(reset)
 
   useEffect(() => {
     let alive = true
@@ -64,6 +69,7 @@ export function ModelsPage() {
       .then((data) => {
         if (!alive) return
         applyConfig(data)
+        setApiKey('')
       })
       .catch((reason: unknown) => {
         if (alive) {
@@ -78,7 +84,7 @@ export function ModelsPage() {
     return () => {
       alive = false
     }
-  }, [])
+  }, [applyConfig, setError, setLoading])
 
   function handleAddModel() {
     const trimmed = newModel.trim()
@@ -104,6 +110,7 @@ export function ModelsPage() {
         base_url: baseUrl.trim(),
         api_key: apiKey.trim(),
       })
+      if (!activeRef.current) return
       setTestResult(result)
       if (result.ok && result.models.length > 0) {
         setAvailableModels((current) => {
@@ -114,11 +121,13 @@ export function ModelsPage() {
         if (!codingModel) setCodingModel(result.models[0])
       }
     } catch (reason) {
-      setError(
-        reason instanceof Error ? reason.message : '测试 LLM 网关连通性失败',
-      )
+      if (activeRef.current) {
+        setError(
+          reason instanceof Error ? reason.message : '测试 LLM 网关连通性失败',
+        )
+      }
     } finally {
-      setTesting(false)
+      if (activeRef.current) setTesting(false)
     }
   }
 
@@ -138,14 +147,18 @@ export function ModelsPage() {
         coding_model: codingModel.trim(),
         review_model: reviewModel.trim(),
       })
+      if (!activeRef.current) return
       applyConfig(saved)
+      setApiKey('')
       setNotice('LLM 网关与模型路由配置已加密保存')
     } catch (reason) {
-      setError(
-        reason instanceof Error ? reason.message : '保存 LLM 网关配置失败',
-      )
+      if (activeRef.current) {
+        setError(
+          reason instanceof Error ? reason.message : '保存 LLM 网关配置失败',
+        )
+      }
     } finally {
-      setSaving(false)
+      if (activeRef.current) setSaving(false)
     }
   }
 

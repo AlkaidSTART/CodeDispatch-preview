@@ -30,11 +30,13 @@ export function IssuesPage() {
   const setError = useIssuesStore((state) => state.setError)
   const setNotice = useIssuesStore((state) => state.setNotice)
   const reset = useIssuesStore((state) => state.reset)
-  useResetStoreOnUnmount(reset)
+  const activeRef = useResetStoreOnUnmount(reset)
   const sourceRefreshStarted = useRef(false)
 
   async function load() {
-    setPageData(await fetchIssuesPageData())
+    const data = await fetchIssuesPageData()
+    if (!activeRef.current) return
+    setPageData(data)
   }
 
   useEffect(() => {
@@ -73,7 +75,7 @@ export function IssuesPage() {
     return () => {
       active = false
     }
-  }, [])
+  }, [setError, setNotice, setPageData])
 
   async function handleImported(result: RepositoryIssueImportResult) {
     setImportOpen(false)

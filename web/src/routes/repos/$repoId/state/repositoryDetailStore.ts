@@ -73,31 +73,33 @@ const initialState = {
   importingIssue: false,
 }
 
-export const useRepositoryDetailStore = create<RepositoryDetailState>((set) => ({
-  ...initialState,
-  setRepository: (repository) => set({ repository }),
-  setIssues: (issues) =>
-    set((state) => ({ issues: resolveUpdate(state.issues, issues) })),
-  setPullRequests: (pullRequests) =>
-    set((state) => ({
-      pullRequests: resolveUpdate(state.pullRequests, pullRequests),
-    })),
-  setTab: (tab) => set({ tab }),
-  setIssuePage: (issuePage) => set({ issuePage }),
-  setPullPage: (pullPage) => set({ pullPage }),
-  setHasMoreIssues: (hasMoreIssues) => set({ hasMoreIssues }),
-  setHasMorePulls: (hasMorePulls) => set({ hasMorePulls }),
-  setLoadedRepoId: (loadedRepoId) => set({ loadedRepoId }),
-  setLoadingMore: (loadingMore) => set({ loadingMore }),
-  setError: (error) => set({ error }),
-  setDrawerOpen: (drawerOpen) => set({ drawerOpen }),
-  setDrawerKind: (drawerKind) => set({ drawerKind }),
-  setDrawerLoading: (drawerLoading) => set({ drawerLoading }),
-  setDrawerError: (drawerError) => set({ drawerError }),
-  setDrawerDetail: (drawerDetail) =>
-    set((state) => ({
-      drawerDetail: resolveUpdate(state.drawerDetail, drawerDetail),
-    })),
-  setImportingIssue: (importingIssue) => set({ importingIssue }),
-  reset: () => set({ ...initialState }),
-}))
+export const useRepositoryDetailStore = create<RepositoryDetailState>(
+  (set) => ({
+    ...initialState,
+    setRepository: (repository) => set({ repository }),
+    setIssues: (issues) =>
+      set((state) => ({ issues: resolveUpdate(state.issues, issues) })),
+    setPullRequests: (pullRequests) =>
+      set((state) => ({
+        pullRequests: resolveUpdate(state.pullRequests, pullRequests),
+      })),
+    setTab: (tab) => set({ tab }),
+    setIssuePage: (issuePage) => set({ issuePage }),
+    setPullPage: (pullPage) => set({ pullPage }),
+    setHasMoreIssues: (hasMoreIssues) => set({ hasMoreIssues }),
+    setHasMorePulls: (hasMorePulls) => set({ hasMorePulls }),
+    setLoadedRepoId: (loadedRepoId) => set({ loadedRepoId }),
+    setLoadingMore: (loadingMore) => set({ loadingMore }),
+    setError: (error) => set({ error }),
+    setDrawerOpen: (drawerOpen) => set({ drawerOpen }),
+    setDrawerKind: (drawerKind) => set({ drawerKind }),
+    setDrawerLoading: (drawerLoading) => set({ drawerLoading }),
+    setDrawerError: (drawerError) => set({ drawerError }),
+    setDrawerDetail: (drawerDetail) =>
+      set((state) => ({
+        drawerDetail: resolveUpdate(state.drawerDetail, drawerDetail),
+      })),
+    setImportingIssue: (importingIssue) => set({ importingIssue }),
+    reset: () => set({ ...initialState }),
+  }),
+)

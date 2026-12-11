@@ -105,9 +105,8 @@ export const useIssueDetailStore = create<IssueDetailState>((set) => ({
           repository_id: '',
           repository_name: '',
           execution_wave: wave,
-          sort_order: state.tasks.filter(
-            (task) => task.execution_wave === wave,
-          ).length,
+          sort_order: state.tasks.filter((task) => task.execution_wave === wave)
+            .length,
           status: 'QUEUED',
         },
       ]),

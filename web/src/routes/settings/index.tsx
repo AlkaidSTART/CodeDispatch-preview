@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react'
+import { useEffect } from 'react'
 import { useNavigate } from '@tanstack/react-router'
 import { PlugsConnectedIcon } from '@phosphor-icons/react'
+import { useResetStoreOnUnmount } from '../../lib/useResetStoreOnUnmount'
 import { PageContainer } from '../../components/layout/PageContainer'
 import { Notice } from '../../components/ui'
 import {
@@ -12,29 +13,39 @@ import {
 import { AccountCard } from './components/AccountCard'
 import { ProviderConnectionCard } from './components/ProviderConnectionCard'
 import { providerName } from './model'
-import type { Settings } from './types'
+import { useSettingsStore } from './state/settingsStore'
 
 export function SettingsPage() {
   const navigate = useNavigate()
   const search = new URLSearchParams(window.location.search)
   const connectedProvider = search.get('connected')
   const connectionFailed = search.get('connect') === 'failed'
-  const [settings, setSettings] = useState<Settings | null>(null)
-  const [username, setUsername] = useState('')
-  const [error, setError] = useState(() =>
-    connectionFailed
-      ? `${providerName(search.get('provider'))} 授权未完成，请重新尝试连接。`
-      : '',
-  )
-  const [notice, setNotice] = useState(() =>
-    connectedProvider
-      ? `${providerName(connectedProvider)}${search.get('account') ? ` @${search.get('account')}` : ''} 已连接`
-      : '',
-  )
-  const [connecting, setConnecting] = useState('')
-  const [signingOut, setSigningOut] = useState(false)
+  const initialError = connectionFailed
+    ? `${providerName(search.get('provider'))} 授权未完成，请重新尝试连接。`
+    : ''
+  const initialNotice = connectedProvider
+    ? `${providerName(connectedProvider)}${search.get('account') ? ` @${search.get('account')}` : ''} 已连接`
+    : ''
+  const {
+    settings,
+    username,
+    error,
+    notice,
+    connecting,
+    signingOut,
+    initialize,
+    setSettings,
+    setUsername,
+    setError,
+    setNotice,
+    setConnecting,
+    setSigningOut,
+    reset,
+  } = useSettingsStore()
+  const activeRef = useResetStoreOnUnmount(reset)
 
   useEffect(() => {
+    initialize(initialError, initialNotice)
     let alive = true
     void fetchSettingsPageData()
       .then((data) => {
@@ -52,13 +63,21 @@ export function SettingsPage() {
     return () => {
       alive = false
     }
-  }, [])
+  }, [
+    initialError,
+    initialNotice,
+    initialize,
+    setError,
+    setSettings,
+    setUsername,
+  ])
 
   async function disconnect(provider: string) {
     setError('')
     setNotice('')
     try {
       await disconnectProvider(provider)
+      if (!activeRef.current) return
       setSettings((current) =>
         current
           ? {
@@ -73,7 +92,9 @@ export function SettingsPage() {
       )
       setNotice(`${providerName(provider)} 已断开连接`)
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : '断开平台连接失败')
+      if (activeRef.current) {
+        setError(reason instanceof Error ? reason.message : '断开平台连接失败')
+      }
     }
   }
 
@@ -82,10 +103,14 @@ export function SettingsPage() {
     setError('')
     setNotice('')
     try {
-      window.location.assign(await startProviderAuthorization(provider))
+      const authorizationUrl = await startProviderAuthorization(provider)
+      if (!activeRef.current) return
+      window.location.assign(authorizationUrl)
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : '无法开始平台授权')
-      setConnecting('')
+      if (activeRef.current) {
+        setError(reason instanceof Error ? reason.message : '无法开始平台授权')
+        setConnecting('')
+      }
     }
   }
 
@@ -94,10 +119,13 @@ export function SettingsPage() {
     setError('')
     try {
       await signOut()
+      if (!activeRef.current) return
       await navigate({ to: '/login' })
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : '退出登录失败')
-      setSigningOut(false)
+      if (activeRef.current) {
+        setError(reason instanceof Error ? reason.message : '退出登录失败')
+        setSigningOut(false)
+      }
     }
   }
 

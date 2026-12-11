@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useCallback, useEffect, useRef } from 'react'
 import { ArrowsClockwiseIcon } from '@phosphor-icons/react'
 import { useResetStoreOnUnmount } from '../../lib/useResetStoreOnUnmount'
 import { PageContainer } from '../../components/layout/PageContainer'
@@ -47,41 +47,57 @@ export function ReposPage() {
     setNotice,
     reset,
   } = useReposStore()
-  useResetStoreOnUnmount(reset)
+  const activeRef = useResetStoreOnUnmount(reset)
   const autoScanStarted = useRef(false)
   const scanSequence = useRef(0)
 
   async function load() {
     const data = await fetchRepositoryPageData()
+    if (!activeRef.current) return
     setProviders(data.providers)
     setRepos(data.repos)
   }
 
-  async function scanRepositories(provider = scanProvider) {
-    const requestID = ++scanSequence.current
-    setScanOpen(true)
-    setScanning(true)
-    setError('')
-    try {
-      const items = (await fetchRepositoryCandidates(provider)).map((item) => ({
-        ...item,
-        purposes: item.purposes.length ? item.purposes : DEFAULT_PURPOSES,
-        selected: !item.registered,
-      }))
-      if (requestID !== scanSequence.current) return
-      setCandidates(items)
-      const unregistered = items.filter((item) => !item.registered).length
-      setNotice(
-        `${providerName(provider)} 扫描完成：共 ${items.length} 个仓库，${unregistered} 个待登记`,
-      )
-    } catch (reason) {
-      if (requestID !== scanSequence.current) return
-      setCandidates([])
-      setError(reason instanceof Error ? reason.message : '扫描平台仓库失败')
-    } finally {
-      if (requestID === scanSequence.current) setScanning(false)
-    }
-  }
+  const scanRepositories = useCallback(
+    async (provider = scanProvider) => {
+      const requestID = ++scanSequence.current
+      setScanOpen(true)
+      setScanning(true)
+      setError('')
+      try {
+        const items = (await fetchRepositoryCandidates(provider)).map(
+          (item) => ({
+            ...item,
+            purposes: item.purposes.length ? item.purposes : DEFAULT_PURPOSES,
+            selected: !item.registered,
+          }),
+        )
+        if (requestID !== scanSequence.current || !activeRef.current) return
+        setCandidates(items)
+        const unregistered = items.filter((item) => !item.registered).length
+        setNotice(
+          `${providerName(provider)} 扫描完成：共 ${items.length} 个仓库，${unregistered} 个待登记`,
+        )
+      } catch (reason) {
+        if (requestID !== scanSequence.current || !activeRef.current) return
+        setCandidates([])
+        setError(reason instanceof Error ? reason.message : '扫描平台仓库失败')
+      } finally {
+        if (requestID === scanSequence.current && activeRef.current) {
+          setScanning(false)
+        }
+      }
+    },
+    [
+      activeRef,
+      scanProvider,
+      setCandidates,
+      setError,
+      setNotice,
+      setScanOpen,
+      setScanning,
+    ],
+  )
 
   useEffect(() => {
     initialize(
@@ -107,7 +123,14 @@ export function ReposPage() {
     return () => {
       active = false
     }
-  }, [])
+  }, [
+    connectedProvider,
+    initialize,
+    requestedScan,
+    setError,
+    setProviders,
+    setRepos,
+  ])
 
   useEffect(() => {
     if (!requestedScan || providers.length === 0 || autoScanStarted.current)
@@ -121,7 +144,7 @@ export function ReposPage() {
       return
     }
     void Promise.resolve().then(() => scanRepositories(requestedScan))
-  }, [providers, requestedScan])
+  }, [providers, requestedScan, scanRepositories, setError])
 
   async function registerSelected() {
     const selected = candidates.filter((candidate) => candidate.selected)
@@ -137,6 +160,7 @@ export function ReposPage() {
     setError('')
     try {
       const result = await registerRepositories(scanProvider, selected)
+      if (!activeRef.current) return
       setScanOpen(false)
       setCandidates([])
       setNotice(
@@ -144,9 +168,11 @@ export function ReposPage() {
       )
       await load()
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : '批量登记仓库失败')
+      if (activeRef.current) {
+        setError(reason instanceof Error ? reason.message : '批量登记仓库失败')
+      }
     } finally {
-      setSaving(false)
+      if (activeRef.current) setSaving(false)
     }
   }
 
@@ -224,6 +250,7 @@ export function ReposPage() {
     setDeleteError('')
     try {
       await deleteRepository(repositoryToDelete.id)
+      if (!activeRef.current) return
       setRepos((current) =>
         current.filter((repository) => repository.id !== repositoryToDelete.id),
       )
@@ -231,11 +258,13 @@ export function ReposPage() {
       setNotice(`已删除仓库登记：${repositoryToDelete.name}`)
       setRepositoryToDelete(null)
     } catch (reason) {
-      setDeleteError(
-        reason instanceof Error ? reason.message : '删除仓库登记失败',
-      )
+      if (activeRef.current) {
+        setDeleteError(
+          reason instanceof Error ? reason.message : '删除仓库登记失败',
+        )
+      }
     } finally {
-      setDeleting(false)
+      if (activeRef.current) setDeleting(false)
     }
   }
 

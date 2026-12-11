@@ -3,24 +3,32 @@ import type { FormEvent } from 'react'
 import { useNavigate } from '@tanstack/react-router'
 import { SignInIcon, UserPlusIcon } from '@phosphor-icons/react'
 import { motion } from 'motion/react'
+import { useResetStoreOnUnmount } from '../../lib/useResetStoreOnUnmount'
 import { Field, Notice } from '../../components/ui'
 import { authenticate, type AuthMode } from './api'
+import { useLoginStore } from './state/loginStore'
 
 export function LoginPage() {
   const navigate = useNavigate()
-  const [mode, setMode] = useState<AuthMode>('login')
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
-  const [error, setError] = useState('')
-  const [submitting, setSubmitting] = useState(false)
+  const {
+    mode,
+    error,
+    submitting,
+    switchMode: selectMode,
+    setError,
+    setSubmitting,
+    reset,
+  } = useLoginStore()
+  const activeRef = useResetStoreOnUnmount(reset)
   const search = new URLSearchParams(window.location.search)
   const oauthFailed = search.get('oauth') === 'failed'
   const authRequired = search.get('auth') === 'required'
 
   function switchMode(nextMode: AuthMode) {
-    setMode(nextMode)
-    setError('')
+    selectMode(nextMode)
     setPassword('')
     setConfirmPassword('')
   }
@@ -35,11 +43,14 @@ export function LoginPage() {
     setSubmitting(true)
     try {
       await authenticate(mode, username, password)
+      if (!activeRef.current) return
       await navigate({ to: '/workbench' })
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : '认证失败')
+      if (activeRef.current) {
+        setError(reason instanceof Error ? reason.message : '认证失败')
+      }
     } finally {
-      setSubmitting(false)
+      if (activeRef.current) setSubmitting(false)
     }
   }
 

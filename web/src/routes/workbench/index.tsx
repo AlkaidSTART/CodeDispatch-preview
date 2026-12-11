@@ -87,7 +87,7 @@ export function WorkbenchPage() {
     return () => {
       active = false
     }
-  }, [])
+  }, [setRemoteData])
 
   useEffect(() => {
     if (messages.length > 0) {

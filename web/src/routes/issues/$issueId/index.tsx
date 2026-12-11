@@ -71,7 +71,7 @@ export function IssueDetailPage() {
     setLabelCatalog,
     reset,
   } = useIssueDetailStore()
-  useResetStoreOnUnmount(reset)
+  const activeRef = useResetStoreOnUnmount(reset)
   const loading = loadedIssueId !== issueId
   const editable =
     plan?.status === 'DRAFT' || plan?.status === 'PENDING_APPROVAL'
@@ -115,7 +115,7 @@ export function IssueDetailPage() {
     return () => {
       cancelled = true
     }
-  }, [issueId])
+  }, [applyLoadedData, issueId, setError, setLoadedIssueId, setNotice, setPlan])
 
   async function openSourceIssueDrawer() {
     if (!plan) return
@@ -135,13 +135,16 @@ export function IssueDetailPage() {
     })
     try {
       const detail = await fetchIssueSourceDetail(plan.id)
+      if (!activeRef.current) return
       setSourceDetail(detail)
     } catch (reason) {
-      setSourceError(
-        reason instanceof Error ? reason.message : '读取来源 Issue 详情失败',
-      )
+      if (activeRef.current) {
+        setSourceError(
+          reason instanceof Error ? reason.message : '读取来源 Issue 详情失败',
+        )
+      }
     } finally {
-      finishSourceLoading()
+      if (activeRef.current) finishSourceLoading()
     }
   }
 
@@ -151,22 +154,26 @@ export function IssueDetailPage() {
     setError('')
     try {
       const catalog = await fetchIssueLabels(plan.id)
+      if (!activeRef.current) return
       setLabelCatalog(catalog)
       setLabelDialogOpen(true)
     } catch (requestError) {
-      setError(
-        requestError instanceof Error
-          ? requestError.message
-          : '读取 Issue Labels 失败',
-      )
+      if (activeRef.current) {
+        setError(
+          requestError instanceof Error
+            ? requestError.message
+            : '读取 Issue Labels 失败',
+        )
+      }
     } finally {
-      setLabelLoading(false)
+      if (activeRef.current) setLabelLoading(false)
     }
   }
 
   async function saveLabels(labels: string[]) {
     if (!plan) return
     const updated = await updateIssueLabels(plan.id, labels)
+    if (!activeRef.current) return
     setPlan(updated)
     setLabelDialogOpen(false)
     setNotice('Issue Labels 已更新')
@@ -190,16 +197,19 @@ export function IssueDetailPage() {
     setNotice('')
     try {
       const saved = await saveIssuePlan(plan.id, plan.workflow_revision, tasks)
+      if (!activeRef.current) return
       markSaved(saved)
       setNotice('拆分计划已保存；当前操作不会派发任务。')
     } catch (requestError) {
-      setError(
-        requestError instanceof Error
-          ? requestError.message
-          : '保存拆分计划失败',
-      )
+      if (activeRef.current) {
+        setError(
+          requestError instanceof Error
+            ? requestError.message
+            : '保存拆分计划失败',
+        )
+      }
     } finally {
-      setSaving(false)
+      if (activeRef.current) setSaving(false)
     }
   }
 
