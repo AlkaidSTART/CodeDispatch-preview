@@ -260,6 +260,18 @@ export function ImportIssueDialog({
                     <span>{candidate.author || '未知作者'}</span>
                     <span>更新于 {formatUpdatedAt(candidate.updated_at)}</span>
                   </span>
+                  {candidate.labels?.length ? (
+                    <span className="mt-2 flex flex-wrap gap-1.5">
+                      {candidate.labels.map((label) => (
+                        <span
+                          key={label}
+                          className="rounded-full border border-neutral-200 bg-[#FAFAFA] px-2 py-0.5 text-[10.5px] text-neutral-600"
+                        >
+                          {label}
+                        </span>
+                      ))}
+                    </span>
+                  ) : null}
                 </span>
                 {candidate.web_url ? (
                   <a

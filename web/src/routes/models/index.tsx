@@ -184,7 +184,10 @@ export function ModelsPage() {
           正在读取模型网关配置…
         </div>
       ) : (
-        <form onSubmit={(event) => void handleSave(event)} className="space-y-5">
+        <form
+          onSubmit={(event) => void handleSave(event)}
+          className="space-y-5"
+        >
           {/* Gateway connection */}
           <section className="rounded-2xl border border-neutral-200/80 bg-white p-5">
             <div className="flex flex-col justify-between gap-3 border-b border-neutral-100 pb-4 sm:flex-row sm:items-center">
@@ -193,7 +196,8 @@ export function ModelsPage() {
                   网关接入信息
                 </h2>
                 <p className="mt-1 text-[12.5px] text-neutral-500">
-                  支持任意 OpenAI 兼容接口（例如 LiteLLM、new-api 或内网代理），通常以
+                  支持任意 OpenAI 兼容接口（例如 LiteLLM、new-api
+                  或内网代理），通常以
                   <code className="mx-1 rounded bg-neutral-100 px-1.5 py-0.5 text-[11.5px] text-neutral-700">
                     /v1
                   </code>
@@ -264,7 +268,8 @@ export function ModelsPage() {
                 可用模型清单
               </h2>
               <p className="mt-1 text-[12.5px] text-neutral-500">
-                点击上方「测试连通并拉取模型」自动发现网关模型，也可以手动添加自定义模型 ID。
+                点击上方「测试连通并拉取模型」自动发现网关模型，也可以手动添加自定义模型
+                ID。
               </p>
             </div>
 

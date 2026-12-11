@@ -12,6 +12,7 @@ const basePlan = {
   description: '',
   web_url: 'https://github.test/team/issues/issues/101',
   state: 'open',
+  labels: ['bug'],
   status: 'DRAFT',
   workflow_revision: 0,
   updated_at: '2026-12-11T08:00:00Z',
@@ -35,11 +36,11 @@ function mockIssueDetail(updatedPlan = basePlan) {
           data: { ...basePlan, labels: ['bug'] },
         })
       }
-      if (url.endsWith('/issues/101/labels') && init?.method === 'PUT') {
+      if (url.endsWith('/issues/plan-101/labels') && init?.method === 'PUT') {
         submitted = JSON.parse(String(init.body)) as unknown
         return Response.json({ code: 0, data: updatedPlan })
       }
-      if (url.endsWith('/issues/101/labels')) {
+      if (url.endsWith('/issues/plan-101/labels')) {
         return Response.json({
           code: 0,
           data: {
@@ -108,7 +109,7 @@ test('cancels label editing without a write request', async () => {
   expect(
     fetchMock.mock.calls.some(
       ([input, init]) =>
-        String(input).endsWith('/issues/101/labels') &&
+        String(input).endsWith('/issues/plan-101/labels') &&
         (init as RequestInit | undefined)?.method === 'PUT',
     ),
   ).toBe(false)

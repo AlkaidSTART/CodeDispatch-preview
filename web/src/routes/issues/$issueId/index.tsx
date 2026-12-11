@@ -10,12 +10,10 @@ import {
 } from '@dnd-kit/core'
 import { sortableKeyboardCoordinates } from '@dnd-kit/sortable'
 import { ArrowLeftIcon, CheckIcon, PlusIcon } from '@phosphor-icons/react'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo } from 'react'
+import { useResetStoreOnUnmount } from '../../../lib/useResetStoreOnUnmount'
 import { PageContainer } from '../../../components/layout/PageContainer'
-import {
-  SourceDetailDrawer,
-  type SourceDetailData,
-} from '../../../components/SourceDetailDrawer'
+import { SourceDetailDrawer } from '../../../components/SourceDetailDrawer'
 import { Button, Notice } from '../../../components/ui'
 import { stateLabel } from '../../repos/model'
 import {
@@ -30,36 +28,51 @@ import {
 import { IssueLabelDialog } from '../components/IssueLabelDialog'
 import { WorkflowWaveColumn } from '../components/WorkflowWaveColumn'
 import { planStatusLabel } from '../model'
-import type {
-  IssueLabelCatalog,
-  IssuePlan,
-  Repository,
-  WorkflowTask,
-} from '../types'
-import { moveTask, reindex, sortTasks } from '../workflowLayout'
+import { useIssueDetailStore } from './state/issueDetailStore'
+import { sortTasks } from '../workflowLayout'
 
 export function IssueDetailPage() {
   const { issueId } = useParams({ from: '/_app/issues/$issueId' })
-  const [plan, setPlan] = useState<IssuePlan | null>(null)
-  const [tasks, setTasks] = useState<WorkflowTask[]>([])
-  const [repositories, setRepositories] = useState<Repository[]>([])
-  const [loadedIssueId, setLoadedIssueId] = useState<string | null>(null)
+  const {
+    plan,
+    tasks,
+    repositories,
+    loadedIssueId,
+    saving,
+    hasChanges,
+    error,
+    notice,
+    sourceDrawerOpen,
+    sourceLoading,
+    sourceError,
+    sourceDetail,
+    labelDialogOpen,
+    labelLoading,
+    labelCatalog,
+    applyLoadedData,
+    setPlan,
+    setLoadedIssueId,
+    setSaving,
+    setError,
+    setNotice,
+    updateTask,
+    addTask,
+    removeTask,
+    removeWave,
+    moveTask,
+    markSaved,
+    openSourceDrawer,
+    setSourceDetail,
+    setSourceError,
+    finishSourceLoading,
+    closeSourceDrawer,
+    setLabelLoading,
+    setLabelDialogOpen,
+    setLabelCatalog,
+    reset,
+  } = useIssueDetailStore()
+  useResetStoreOnUnmount(reset)
   const loading = loadedIssueId !== issueId
-  const [saving, setSaving] = useState(false)
-  const [hasChanges, setHasChanges] = useState(false)
-  const [error, setError] = useState('')
-  const [notice, setNotice] = useState('')
-  const [sourceDrawerOpen, setSourceDrawerOpen] = useState(false)
-  const [sourceLoading, setSourceLoading] = useState(false)
-  const [sourceError, setSourceError] = useState('')
-  const [sourceDetail, setSourceDetail] = useState<SourceDetailData | null>(
-    null,
-  )
-  const [labelDialogOpen, setLabelDialogOpen] = useState(false)
-  const [labelLoading, setLabelLoading] = useState(false)
-  const [labelCatalog, setLabelCatalog] = useState<IssueLabelCatalog | null>(
-    null,
-  )
   const editable =
     plan?.status === 'DRAFT' || plan?.status === 'PENDING_APPROVAL'
   const waves = useMemo(() => {
@@ -78,12 +91,7 @@ export function IssueDetailPage() {
     Promise.all([fetchIssuePlan(issueId), fetchWorkflowRepositories()])
       .then(([issuePlan, routeRepositories]) => {
         if (cancelled) return
-        setPlan(issuePlan)
-        setTasks(reindex(issuePlan.subtasks ?? []))
-        setHasChanges(false)
-        setRepositories(routeRepositories)
-        setLoadedIssueId(issueId)
-        setError('')
+        applyLoadedData(issuePlan, routeRepositories, issueId)
         void refreshIssueState(issueId)
           .then((refreshed) => {
             if (cancelled) return
@@ -111,10 +119,7 @@ export function IssueDetailPage() {
 
   async function openSourceIssueDrawer() {
     if (!plan) return
-    setSourceDrawerOpen(true)
-    setSourceLoading(true)
-    setSourceError('')
-    setSourceDetail({
+    openSourceDrawer({
       number: plan.issue_iid,
       title: plan.title,
       body: plan.description,
@@ -136,7 +141,7 @@ export function IssueDetailPage() {
         reason instanceof Error ? reason.message : '读取来源 Issue 详情失败',
       )
     } finally {
-      setSourceLoading(false)
+      finishSourceLoading()
     }
   }
 
@@ -167,61 +172,10 @@ export function IssueDetailPage() {
     setNotice('Issue Labels 已更新')
   }
 
-  function updateTask(updated: WorkflowTask) {
-    setTasks((current) =>
-      current.map((task) => (task.id === updated.id ? updated : task)),
-    )
-    setHasChanges(true)
-  }
-
-  function addTask(wave: number) {
-    const id = `new-${crypto.randomUUID()}`
-    setTasks((current) =>
-      reindex([
-        ...current,
-        {
-          id,
-          title: '',
-          prompt: '',
-          repository_id: '',
-          repository_name: '',
-          execution_wave: wave,
-          sort_order: current.filter((task) => task.execution_wave === wave)
-            .length,
-          status: 'QUEUED',
-        },
-      ]),
-    )
-    setHasChanges(true)
-    setNotice('')
-  }
-
-  function removeTask(taskId: string) {
-    setTasks((current) => reindex(current.filter((task) => task.id !== taskId)))
-    setHasChanges(true)
-    setNotice('')
-  }
-
-  function removeWave(wave: number) {
-    setTasks((current) =>
-      reindex(
-        current.map((task) =>
-          task.execution_wave > wave
-            ? { ...task, execution_wave: task.execution_wave - 1 }
-            : task,
-        ),
-      ),
-    )
-    setHasChanges(true)
-    setNotice('')
-  }
-
   function handleDragEnd(event: DragEndEvent) {
     const { active, over } = event
     if (!over) return
-    setTasks((current) => moveTask(current, String(active.id), String(over.id)))
-    setHasChanges(true)
-    setNotice('')
+    moveTask(String(active.id), String(over.id))
   }
 
   async function save() {
@@ -236,9 +190,7 @@ export function IssueDetailPage() {
     setNotice('')
     try {
       const saved = await saveIssuePlan(plan.id, plan.workflow_revision, tasks)
-      setPlan(saved)
-      setTasks(reindex(saved.subtasks ?? []))
-      setHasChanges(false)
+      markSaved(saved)
       setNotice('拆分计划已保存；当前操作不会派发任务。')
     } catch (requestError) {
       setError(
@@ -413,7 +365,7 @@ export function IssueDetailPage() {
         error={sourceError}
         detail={sourceDetail}
         showPlanAction={false}
-        onClose={() => setSourceDrawerOpen(false)}
+        onClose={closeSourceDrawer}
       />
     </PageContainer>
   )

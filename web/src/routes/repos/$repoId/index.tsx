@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef } from 'react'
 import { Link, useParams } from '@tanstack/react-router'
 import {
   ArrowLeftIcon,
@@ -6,11 +6,9 @@ import {
   CaretRightIcon,
   GitBranchIcon,
 } from '@phosphor-icons/react'
+import { useResetStoreOnUnmount } from '../../../lib/useResetStoreOnUnmount'
 import { PageContainer } from '../../../components/layout/PageContainer'
-import {
-  SourceDetailDrawer,
-  type SourceDetailData,
-} from '../../../components/SourceDetailDrawer'
+import { SourceDetailDrawer } from '../../../components/SourceDetailDrawer'
 import { Button, Notice } from '../../../components/ui'
 import {
   fetchRepository,
@@ -26,35 +24,52 @@ import {
   repositoryPurposes,
   stateLabel,
 } from '../model'
+import { useRepositoryDetailStore } from './state/repositoryDetailStore'
 import type {
-  Repository,
   RepositoryIssueCandidate,
   RepositoryPullRequest,
 } from '../types'
 
-type DetailTab = 'issues' | 'pulls'
-
 export function RepositoryDetailPage() {
   const { repoId } = useParams({ from: '/_app/repos/$repoId' })
-  const [repository, setRepository] = useState<Repository | null>(null)
-  const [issues, setIssues] = useState<RepositoryIssueCandidate[]>([])
-  const [pullRequests, setPullRequests] = useState<RepositoryPullRequest[]>([])
-  const [tab, setTab] = useState<DetailTab>('issues')
-  const [issuePage, setIssuePage] = useState(1)
-  const [pullPage, setPullPage] = useState(1)
-  const [hasMoreIssues, setHasMoreIssues] = useState(false)
-  const [hasMorePulls, setHasMorePulls] = useState(false)
-  const [loadedRepoId, setLoadedRepoId] = useState<string | null>(null)
-  const [loadingMore, setLoadingMore] = useState(false)
-  const [error, setError] = useState('')
-  const [drawerOpen, setDrawerOpen] = useState(false)
-  const [drawerKind, setDrawerKind] = useState<'issue' | 'pull'>('issue')
-  const [drawerLoading, setDrawerLoading] = useState(false)
-  const [drawerError, setDrawerError] = useState('')
-  const [drawerDetail, setDrawerDetail] = useState<SourceDetailData | null>(
-    null,
-  )
-  const [importingIssue, setImportingIssue] = useState(false)
+  const {
+    repository,
+    issues,
+    pullRequests,
+    tab,
+    issuePage,
+    pullPage,
+    hasMoreIssues,
+    hasMorePulls,
+    loadedRepoId,
+    loadingMore,
+    error,
+    drawerOpen,
+    drawerKind,
+    drawerLoading,
+    drawerError,
+    drawerDetail,
+    importingIssue,
+    setRepository,
+    setIssues,
+    setPullRequests,
+    setTab,
+    setIssuePage,
+    setPullPage,
+    setHasMoreIssues,
+    setHasMorePulls,
+    setLoadedRepoId,
+    setLoadingMore,
+    setError,
+    setDrawerOpen,
+    setDrawerKind,
+    setDrawerLoading,
+    setDrawerError,
+    setDrawerDetail,
+    setImportingIssue,
+    reset,
+  } = useRepositoryDetailStore()
+  useResetStoreOnUnmount(reset)
   const detailRequestId = useRef(0)
   const loading = loadedRepoId !== repoId
 
@@ -389,6 +404,18 @@ export function RepositoryDetailPage() {
                           {issue.author || '未知作者'} · 更新于{' '}
                           {formatUpdatedAt(issue.updated_at)}
                         </p>
+                        {issue.labels?.length ? (
+                          <div className="mt-2 flex flex-wrap gap-1.5">
+                            {issue.labels.map((label) => (
+                              <span
+                                key={label}
+                                className="rounded-full border border-neutral-200 bg-[#FAFAFA] px-2 py-0.5 text-[10.5px] text-neutral-600"
+                              >
+                                {label}
+                              </span>
+                            ))}
+                          </div>
+                        ) : null}
                       </button>
                       <button
                         type="button"

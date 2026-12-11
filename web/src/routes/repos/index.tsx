@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef } from 'react'
 import { ArrowsClockwiseIcon } from '@phosphor-icons/react'
+import { useResetStoreOnUnmount } from '../../lib/useResetStoreOnUnmount'
 import { PageContainer } from '../../components/layout/PageContainer'
 import { Button, Dialog, Notice } from '../../components/ui'
 import {
@@ -11,29 +12,42 @@ import {
 import { RepositoryList } from './components/RepositoryList'
 import { RepositoryScanDialog } from './components/RepositoryScanDialog'
 import { DEFAULT_PURPOSES, providerName } from './model'
-import type { CandidateRow, Provider, Purpose, Repository } from './types'
+import { useReposStore } from './state/reposStore'
+import type { Purpose, Repository } from './types'
 
 export function ReposPage() {
   const initialSearch = new URLSearchParams(window.location.search)
   const requestedScan = initialSearch.get('scan') ?? ''
   const connectedProvider = initialSearch.get('connected') ?? ''
-  const [providers, setProviders] = useState<Provider[]>([])
-  const [repos, setRepos] = useState<Repository[]>([])
-  const [scanOpen, setScanOpen] = useState(false)
-  const [scanProvider, setScanProvider] = useState(requestedScan || 'gitlab')
-  const [candidates, setCandidates] = useState<CandidateRow[]>([])
-  const [scanning, setScanning] = useState(false)
-  const [saving, setSaving] = useState(false)
-  const [repositoryToDelete, setRepositoryToDelete] =
-    useState<Repository | null>(null)
-  const [deleting, setDeleting] = useState(false)
-  const [deleteError, setDeleteError] = useState('')
-  const [error, setError] = useState('')
-  const [notice, setNotice] = useState(
-    connectedProvider
-      ? `${providerName(connectedProvider)} 已连接，正在扫描可访问仓库…`
-      : '',
-  )
+  const {
+    providers,
+    repos,
+    scanOpen,
+    scanProvider,
+    candidates,
+    scanning,
+    saving,
+    repositoryToDelete,
+    deleting,
+    deleteError,
+    error,
+    notice,
+    initialize,
+    setProviders,
+    setRepos,
+    setScanOpen,
+    setScanProvider,
+    setCandidates,
+    setScanning,
+    setSaving,
+    setRepositoryToDelete,
+    setDeleting,
+    setDeleteError,
+    setError,
+    setNotice,
+    reset,
+  } = useReposStore()
+  useResetStoreOnUnmount(reset)
   const autoScanStarted = useRef(false)
   const scanSequence = useRef(0)
 
@@ -70,6 +84,12 @@ export function ReposPage() {
   }
 
   useEffect(() => {
+    initialize(
+      requestedScan || 'gitlab',
+      connectedProvider
+        ? `${providerName(connectedProvider)} 已连接，正在扫描可访问仓库…`
+        : '',
+    )
     let active = true
     void fetchRepositoryPageData()
       .then((data) => {

@@ -18,68 +18,67 @@ describe('ModelsPage', () => {
     const fetchMock = vi.fn<
       (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>
     >((input, init) => {
-        const url = String(input)
-        const method = init?.method ?? 'GET'
-        if (url === '/api/v1/llm/config' && method === 'GET') {
-          return Promise.resolve(
-            jsonResponse({
-              code: 0,
-              message: 'ok',
-              data: {
-                configured: false,
-                source: 'none',
-                base_url: '',
-                has_api_key: false,
-                available_models: [],
-                default_model: '',
-                split_model: '',
-                coding_model: '',
-                review_model: '',
-              },
-            }),
-          )
-        }
-        if (url === '/api/v1/llm/test' && method === 'POST') {
-          return Promise.resolve(
-            jsonResponse({
-              code: 0,
-              message: 'ok',
-              data: {
-                ok: true,
-                latency_ms: 42,
-                models: ['claude-sonnet-4', 'gpt-4.1'],
-                message: '连接成功，发现 2 个可用模型',
-              },
-            }),
-          )
-        }
-        if (url === '/api/v1/llm/config' && method === 'PUT') {
-          const payload = JSON.parse(String(init?.body ?? '{}')) as Record<
-            string,
-            unknown
-          >
-          return Promise.resolve(
-            jsonResponse({
-              code: 0,
-              message: 'ok',
-              data: {
-                configured: true,
-                source: 'user',
-                base_url: payload.base_url,
-                has_api_key: true,
-                api_key_hint: 'sk-...1234',
-                available_models: payload.available_models,
-                default_model: payload.default_model,
-                split_model: payload.split_model,
-                coding_model: payload.coding_model,
-                review_model: payload.review_model,
-              },
-            }),
-          )
-        }
-        return Promise.resolve(jsonResponse({ message: 'not found' }, 404))
-      },
-    )
+      const url = String(input)
+      const method = init?.method ?? 'GET'
+      if (url === '/api/v1/llm/config' && method === 'GET') {
+        return Promise.resolve(
+          jsonResponse({
+            code: 0,
+            message: 'ok',
+            data: {
+              configured: false,
+              source: 'none',
+              base_url: '',
+              has_api_key: false,
+              available_models: [],
+              default_model: '',
+              split_model: '',
+              coding_model: '',
+              review_model: '',
+            },
+          }),
+        )
+      }
+      if (url === '/api/v1/llm/test' && method === 'POST') {
+        return Promise.resolve(
+          jsonResponse({
+            code: 0,
+            message: 'ok',
+            data: {
+              ok: true,
+              latency_ms: 42,
+              models: ['claude-sonnet-4', 'gpt-4.1'],
+              message: '连接成功，发现 2 个可用模型',
+            },
+          }),
+        )
+      }
+      if (url === '/api/v1/llm/config' && method === 'PUT') {
+        const payload = JSON.parse(String(init?.body ?? '{}')) as Record<
+          string,
+          unknown
+        >
+        return Promise.resolve(
+          jsonResponse({
+            code: 0,
+            message: 'ok',
+            data: {
+              configured: true,
+              source: 'user',
+              base_url: payload.base_url,
+              has_api_key: true,
+              api_key_hint: 'sk-...1234',
+              available_models: payload.available_models,
+              default_model: payload.default_model,
+              split_model: payload.split_model,
+              coding_model: payload.coding_model,
+              review_model: payload.review_model,
+            },
+          }),
+        )
+      }
+      return Promise.resolve(jsonResponse({ message: 'not found' }, 404))
+    })
     vi.stubGlobal('fetch', fetchMock)
 
     render(<ModelsPage />)

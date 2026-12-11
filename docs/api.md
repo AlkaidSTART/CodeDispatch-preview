@@ -65,6 +65,32 @@ Imported Issues also expose `state_reason`, `source_updated_at`, and `source_syn
 
 `POST /api/v1/issues/{issueId}/refresh-state` refreshes one owned Issue from its provider and returns the updated plan. Provider authorization and availability errors follow the normal API error mapping.
 
+Imported Issue payloads include `labels` as an array of platform label names. Labels are snapshotted during import, source-state refresh, and explicit label updates.
+
+`GET /api/v1/issues/{issueId}/labels`
+
+Returns the current Issue labels and the repository's existing label catalog:
+
+```json
+{
+  "selected": ["bug"],
+  "available": [
+    {"name":"bug","color":"#ff0000","description":"Defect"},
+    {"name":"frontend","color":"#00ff00","description":"Frontend work"}
+  ]
+}
+```
+
+`PUT /api/v1/issues/{issueId}/labels`
+
+```json
+{"labels":["frontend"]}
+```
+
+Replaces the complete label set on the source Issue. An empty array removes all labels. Requested labels must already exist in the repository catalog; up to 100 unique non-empty names are accepted. The response is the updated Issue plan with its refreshed `labels` snapshot.
+
+GitLab label writes require the OAuth `api` scope. Connections created before the scope upgrade must be reauthorized; insufficient write permission returns `401` with a reconnect message.
+
 `GET /api/v1/issues/{issueId}` accepts the plan UUID. Use the returned plan ID for detail and draft-save calls so identical Issue numbers or project paths on different providers cannot be confused. Lookups are restricted to the signed-in user's plans.
 
 `POST /api/v1/issues/import`

@@ -353,7 +353,7 @@ func (a *App) GetIssueSourceDetail(ctx context.Context, issuePlanID string) (mod
 		Title:       plan.Title,
 		Body:        plan.Description,
 		State:       plan.GitLabState,
-		Labels:      []string{},
+		Labels:      nonNilStrings(plan.Labels),
 		WebURL:      plan.WebURL,
 		CreatedAt:   plan.CreatedAt,
 		UpdatedAt:   plan.UpdatedAt,

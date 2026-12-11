@@ -2,10 +2,10 @@ import type { Icon } from '@phosphor-icons/react'
 import {
   CpuIcon,
   GitBranchIcon,
+  HouseIcon,
   KanbanIcon,
   PulseIcon,
   SlidersHorizontalIcon,
-  SparkleIcon,
   TrayIcon,
 } from '@phosphor-icons/react'
 
@@ -40,7 +40,7 @@ export const SIDEBAR_SECTIONS: NavSection[] = [
         to: '/workbench',
         label: 'AI 工作台',
         description: '对话式任务发起与上下文协作入口',
-        icon: SparkleIcon,
+        icon: HouseIcon,
       },
       {
         to: '/inbox',

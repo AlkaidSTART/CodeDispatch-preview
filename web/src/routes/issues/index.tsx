@@ -1,12 +1,13 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef } from 'react'
 import { PlusIcon } from '@phosphor-icons/react'
+import { useResetStoreOnUnmount } from '../../lib/useResetStoreOnUnmount'
 import { PageContainer } from '../../components/layout/PageContainer'
 import { Button, Notice } from '../../components/ui'
 import type { RepositoryIssueImportResult } from '../repos/types'
 import { fetchIssuesPageData, refreshIssueStates } from './api'
 import { ImportIssueDialog } from './components/ImportIssueDialog'
 import { IssueList } from './components/IssueList'
-import type { Issue, Provider, Repository } from './types'
+import { useIssuesStore } from './state/issuesStore'
 
 const STATUS_TABS = [
   '全部',
@@ -18,19 +19,22 @@ const STATUS_TABS = [
 ]
 
 export function IssuesPage() {
-  const [issues, setIssues] = useState<Issue[]>([])
-  const [repos, setRepos] = useState<Repository[]>([])
-  const [providers, setProviders] = useState<Provider[]>([])
-  const [open, setOpen] = useState(false)
-  const [error, setError] = useState('')
-  const [notice, setNotice] = useState('')
+  const issues = useIssuesStore((state) => state.issues)
+  const repos = useIssuesStore((state) => state.repos)
+  const providers = useIssuesStore((state) => state.providers)
+  const open = useIssuesStore((state) => state.importOpen)
+  const error = useIssuesStore((state) => state.error)
+  const notice = useIssuesStore((state) => state.notice)
+  const setPageData = useIssuesStore((state) => state.setPageData)
+  const setImportOpen = useIssuesStore((state) => state.setImportOpen)
+  const setError = useIssuesStore((state) => state.setError)
+  const setNotice = useIssuesStore((state) => state.setNotice)
+  const reset = useIssuesStore((state) => state.reset)
+  useResetStoreOnUnmount(reset)
   const sourceRefreshStarted = useRef(false)
 
   async function load() {
-    const data = await fetchIssuesPageData()
-    setIssues(data.issues)
-    setRepos(data.repos)
-    setProviders(data.providers)
+    setPageData(await fetchIssuesPageData())
   }
 
   useEffect(() => {
@@ -38,9 +42,7 @@ export function IssuesPage() {
     void fetchIssuesPageData()
       .then((data) => {
         if (!active) return
-        setIssues(data.issues)
-        setRepos(data.repos)
-        setProviders(data.providers)
+        setPageData(data)
         if (sourceRefreshStarted.current) return
         sourceRefreshStarted.current = true
         void refreshIssueStates()
@@ -49,9 +51,7 @@ export function IssuesPage() {
             if (result.updated > 0) {
               const refreshed = await fetchIssuesPageData()
               if (!active) return
-              setIssues(refreshed.issues)
-              setRepos(refreshed.repos)
-              setProviders(refreshed.providers)
+              setPageData(refreshed)
             }
             setNotice(
               result.failed > 0
@@ -76,7 +76,7 @@ export function IssuesPage() {
   }, [])
 
   async function handleImported(result: RepositoryIssueImportResult) {
-    setOpen(false)
+    setImportOpen(false)
     setError('')
     setNotice(
       `Issue 登记完成：新增 ${result.created} 个，更新 ${result.updated} 个`,
@@ -97,7 +97,7 @@ export function IssuesPage() {
         <Button
           size="lg"
           leadingIcon={<PlusIcon size={14} weight="bold" />}
-          onClick={() => setOpen(true)}
+          onClick={() => setImportOpen(true)}
         >
           导入 Issue
         </Button>
@@ -127,7 +127,7 @@ export function IssuesPage() {
         open={open}
         providers={providers}
         repositories={repos}
-        onClose={() => setOpen(false)}
+        onClose={() => setImportOpen(false)}
         onImported={handleImported}
       />
     </PageContainer>

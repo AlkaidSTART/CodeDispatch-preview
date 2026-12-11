@@ -6,8 +6,10 @@ import {
   SparkleIcon,
 } from '@phosphor-icons/react'
 import { motion } from 'motion/react'
+import { useResetStoreOnUnmount } from '../../lib/useResetStoreOnUnmount'
 import { fetchWorkbenchContext } from './api'
 import { WorkbenchComposer } from './components/WorkbenchComposer'
+import { useWorkbenchStore } from './state/workbenchStore'
 import {
   APPROVAL_POLICIES,
   WORKBENCH_MODES,
@@ -17,7 +19,6 @@ import {
   type WorkbenchMessage,
   type WorkbenchModeId,
   type WorkbenchPromptPreset,
-  type WorkbenchRemoteData,
 } from './types'
 
 function buildLocalAssistantReply(params: {
@@ -50,22 +51,28 @@ function buildLocalAssistantReply(params: {
 }
 
 export function WorkbenchPage() {
-  const [remoteData, setRemoteData] = useState<WorkbenchRemoteData>({
-    models: [],
-    defaultModel: '',
-    llmConfigured: false,
-    repos: [],
-    issues: [],
-  })
   const [inputValue, setInputValue] = useState('')
-  const [selectedModel, setSelectedModel] = useState('')
-  const [mode, setMode] = useState<WorkbenchModeId>('default')
-  const [approvalPolicy, setApprovalPolicy] = useState<ApprovalPolicyId>('ask')
-  const [attachedContexts, setAttachedContexts] = useState<
-    WorkbenchContextItem[]
-  >([])
-  const [messages, setMessages] = useState<WorkbenchMessage[]>([])
   const messagesEndRef = useRef<HTMLDivElement>(null)
+  const remoteData = useWorkbenchStore((state) => state.remoteData)
+  const selectedModel = useWorkbenchStore((state) => state.selectedModel)
+  const mode = useWorkbenchStore((state) => state.mode)
+  const approvalPolicy = useWorkbenchStore((state) => state.approvalPolicy)
+  const attachedContexts = useWorkbenchStore((state) => state.attachedContexts)
+  const messages = useWorkbenchStore((state) => state.messages)
+  const setRemoteData = useWorkbenchStore((state) => state.setRemoteData)
+  const setSelectedModel = useWorkbenchStore((state) => state.setSelectedModel)
+  const setMode = useWorkbenchStore((state) => state.setMode)
+  const setApprovalPolicy = useWorkbenchStore(
+    (state) => state.setApprovalPolicy,
+  )
+  const toggleContext = useWorkbenchStore((state) => state.toggleContext)
+  const removeContext = useWorkbenchStore((state) => state.removeContext)
+  const appendMessages = useWorkbenchStore((state) => state.appendMessages)
+  const resetConversation = useWorkbenchStore(
+    (state) => state.resetConversation,
+  )
+  const reset = useWorkbenchStore((state) => state.reset)
+  useResetStoreOnUnmount(reset)
 
   useEffect(() => {
     let active = true
@@ -73,7 +80,6 @@ export function WorkbenchPage() {
       .then((data) => {
         if (!active) return
         setRemoteData(data)
-        setSelectedModel((current) => current || data.defaultModel)
       })
       .catch(() => {
         // Keep graceful empty defaults when context endpoints are unavailable.
@@ -88,20 +94,6 @@ export function WorkbenchPage() {
       messagesEndRef.current?.scrollIntoView?.({ behavior: 'smooth' })
     }
   }, [messages.length])
-
-  function handleToggleContext(item: WorkbenchContextItem) {
-    setAttachedContexts((prev) => {
-      const exists = prev.some((entry) => entry.id === item.id)
-      if (exists) {
-        return prev.filter((entry) => entry.id !== item.id)
-      }
-      return [...prev, item]
-    })
-  }
-
-  function handleRemoveContext(id: string) {
-    setAttachedContexts((prev) => prev.filter((entry) => entry.id !== id))
-  }
 
   function handleSubmit() {
     const trimmed = inputValue.trim()
@@ -136,7 +128,7 @@ export function WorkbenchPage() {
       contexts: snapshotContexts,
     }
 
-    setMessages((prev) => [...prev, userMessage, assistantMessage])
+    appendMessages([userMessage, assistantMessage])
     setInputValue('')
   }
 
@@ -146,7 +138,7 @@ export function WorkbenchPage() {
   }
 
   function handleResetConversation() {
-    setMessages([])
+    resetConversation()
     setInputValue('')
   }
 
@@ -185,8 +177,8 @@ export function WorkbenchPage() {
             availableRepos={remoteData.repos}
             availableIssues={remoteData.issues}
             attachedContexts={attachedContexts}
-            onToggleContext={handleToggleContext}
-            onRemoveContext={handleRemoveContext}
+            onToggleContext={toggleContext}
+            onRemoveContext={removeContext}
             menuPlacement="bottom"
           />
 
@@ -296,8 +288,8 @@ export function WorkbenchPage() {
             availableRepos={remoteData.repos}
             availableIssues={remoteData.issues}
             attachedContexts={attachedContexts}
-            onToggleContext={handleToggleContext}
-            onRemoveContext={handleRemoveContext}
+            onToggleContext={toggleContext}
+            onRemoveContext={removeContext}
             compact
             menuPlacement="top"
           />
